@@ -348,6 +348,29 @@ const SignIn = () => {
                   setSelected={setSelectedCompany}
                 />
 
+                <div className="text-right text-sm">
+                  <button
+                    type="button"
+                    className="font-semibold text-primary hover:underline"
+                    onClick={() => {
+                      const site = form.getValues().site_name.trim();
+                      if (site === "" || !selectedCompany) {
+                        toast.error("Enter the site name and pick your company first.");
+                        return;
+                      }
+                      const q = new URLSearchParams({
+                        site,
+                        cp: selectedCompany.company_prefix,
+                        company: selectedCompany.branch,
+                        un: form.getValues().username,
+                      });
+                      router.push(`/forgot-password?${q.toString()}`);
+                    }}
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+
                 <>
                   <Button type="submit" disabled={isLoading} className="w-full">
                     {isLoading ? (
