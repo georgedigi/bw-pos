@@ -7,8 +7,8 @@ export function middleware(request: NextRequest) {
     // Check for auth data in cookies
     const hasAuth = request.cookies.has('auth-storage');
 
-    // Is this the login page?
-    const isLoginPage = path.includes('/sign-in');
+    // Is this the login page (or Forgot password, also opened signed out)?
+    const isLoginPage = path.includes('/sign-in') || path.includes('/forgot-password');
 
     // Protect all routes except login and public assets
     if (!isLoginPage && !hasAuth && !path.includes('_next') && !path.includes('public')) {

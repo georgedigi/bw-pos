@@ -150,6 +150,8 @@ export function AuthErrorBoundary({
 }) {
     const router = useRouter();
     const pathname = usePathname();
+    // Pages opened signed out: sign-in and Forgot password.
+    const isPublicPage = pathname.includes('/sign-in') || pathname.includes('/forgot-password');
     const { site_company, clear_auth_session } = useAuthStore();
     const [isClient, setIsClient] = useState(false);
 
@@ -165,10 +167,9 @@ export function AuthErrorBoundary({
         const handleAuthError = () => {
             if (!mounted) return;
 
-            const isLoginPage = pathname.includes('/sign-in');
             const hasAuth = localStorage.getItem('auth-storage') !== null;
 
-            if (!isLoginPage && hasAuth && !site_company?.company_prefix) {
+            if (!isPublicPage && hasAuth && !site_company?.company_prefix) {
                 clear_auth_session();
                 router.push("/sign-in");
                 toast.error("Session expired. Please sign in again.");
@@ -181,10 +182,10 @@ export function AuthErrorBoundary({
             mounted = false;
             clearTimeout(timer);
         };
-    }, [isClient, site_company, router, clear_auth_session, pathname]);
+    }, [isClient, site_company, router, clear_auth_session, isPublicPage]);
 
-    // Allow rendering on login page
-    if (pathname.includes('/sign-in')) {
+    // Allow rendering on the sign-in and Forgot password pages
+    if (isPublicPage) {
         return <>{children}</>;
     }
 

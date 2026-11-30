@@ -750,3 +750,118 @@ export async function updateUserCredentials(
 }
 
 
+
+
+/*
+ * Forgot password by 6-digit code (ERP tp=forgot_password + tp=reset_password).
+ * 1. forgot_password (cp, un): the ERP texts and emails a 6-digit code to the user found by
+ *    username, email or phone; same reply whether or not the user exists. The code lasts
+ *    10 minutes and dies after 5 wrong tries; a new one after 60 s.
+ * 2. reset_password (cp, un, code, new_password). Refusals are HTTP 200, success=false and a
+ *    `code`: INVALID_CODE, CODE_EXPIRED, TOO_MANY_ATTEMPTS, WEAK_PASSWORD (+ rules),
+ *    SAME_AS_OLD, PASSWORD_REUSED, RATE_LIMITED (+ retry_after_seconds), MISSING_FIELDS.
+ * No token: the user is signed out.
+ */
+export type PasswordResetResult = {
+  success: boolean;
+  message: string;
+  code?: string;
+  rules?: string[];
+  retry_after_seconds?: number;
+  expires_in_seconds?: number;
+  resend_after_seconds?: number;
+};
+
+const RESET_REFUSALS: Record<string, string> = {
+  INVALID_CODE: "That code is not right. Check the SMS or email and try again.",
+  CODE_EXPIRED: "The code has expired. Request a new one.",
+  TOO_MANY_ATTEMPTS: "Too many wrong codes. Request a new one.",
+  SAME_AS_OLD: "The new password must be different from the old one.",
+};
+
+const PASSWORD_RULES: Record<string, string> = {
+  MIN_LENGTH_8: "at least 8 characters",
+  MAX_LENGTH_72: "at most 72 characters",
+  REQUIRES_LETTER: "a letter",
+  REQUIRES_DIGIT: "a digit",
+  NOT_USERNAME: "not the same as the username",
+};
+
+/** The rules the server checks, so the page can refuse early with the same words. */
+export function password_rule_problems(password: string, username: string): string[] {
+  const problems: string[] = [];
+  if ([...password].length < 8) problems.push(PASSWORD_RULES.MIN_LENGTH_8!);
+  if (!/[a-z]/i.test(password)) problems.push(PASSWORD_RULES.REQUIRES_LETTER!);
+  if (!/[0-9]/.test(password)) problems.push(PASSWORD_RULES.REQUIRES_DIGIT!);
+  if (username.trim() !== "" && password.toLowerCase() === username.trim().toLowerCase())
+    problems.push(PASSWORD_RULES.NOT_USERNAME!);
+  return problems;
+}
+
+function password_reset_reply(data: unknown, status?: number): PasswordResetResult {
+  if (data && typeof data === "object") {
+    const d = data as Record<string, any>;
+    if (d.success === true || d.status === "SUCCESS") {
+      return {
+        success: true,
+        message: typeof d.message === "string" ? d.message : "Done.",
+        expires_in_seconds: Number(d.expires_in_seconds) || undefined,
+        resend_after_seconds: Number(d.resend_after_seconds) || undefined,
+      };
+    }
+    const code: string | undefined = d.code ?? d.error_code ?? undefined;
+    const rules: string[] | undefined = Array.isArray(d.rules) ? (d.rules as string[]) : undefined;
+    let message =
+      (code && RESET_REFUSALS[code]) ||
+      (typeof d.message === "string" && d.message.trim() !== "" ? d.message.trim() : "") ||
+      (typeof d.error === "string" ? d.error : "") ||
+      "The request was refused. Please try again.";
+    if (code === "WEAK_PASSWORD" && rules?.length) {
+      message = "The password needs " + rules.map((r) => PASSWORD_RULES[r] ?? r).join(", ") + ".";
+    }
+    return { success: false, message, code, rules, retry_after_seconds: Number(d.retry_after_seconds) || undefined };
+  }
+  return {
+    success: false,
+    message: status ? `Server error (${status}). Please try again.` : "Unexpected reply from the server. Please try again.",
+  };
+}
+
+async function password_reset_post(site_url: string, form: FormData): Promise<PasswordResetResult> {
+  try {
+    const response = await axios.postForm(`${site_url}process.php`, form);
+    return password_reset_reply(response.data);
+  } catch (error) {
+    if (axios.isAxiosError(error)) {
+      if (error.response) return password_reset_reply(error.response.data, error.response.status);
+      return { success: false, message: "Cannot reach the server. Check the internet connection and try again." };
+    }
+    return { success: false, message: "An error occurred. Please try again." };
+  }
+}
+
+/** Step 1: ask the ERP to send a 6-digit code to the user's phone and email. */
+export async function request_reset_code(site_url: string, company_prefix: string, identifier: string) {
+  const form = new FormData();
+  form.append("tp", "forgot_password");
+  form.append("cp", company_prefix);
+  form.append("un", identifier.trim());
+  return password_reset_post(site_url, form);
+}
+
+/** Step 2: the code from the SMS / email and the new password. */
+export async function reset_password_with_code(
+  site_url: string,
+  company_prefix: string,
+  identifier: string,
+  code: string,
+  new_password: string,
+) {
+  const form = new FormData();
+  form.append("tp", "reset_password");
+  form.append("cp", company_prefix);
+  form.append("un", identifier.trim());
+  form.append("code", code.trim());
+  form.append("new_password", new_password);
+  return password_reset_post(site_url, form);
+}
