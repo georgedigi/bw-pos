@@ -63,6 +63,8 @@ declare type UserAccountInfo = {
   tho_sep: string;
   transaction_days: string;
   use_date_picker: string;
+  /** Bearer token from a v2 ERP's login reply (absent on v1 sites). */
+  token?: string;
   message?: string;
   status?: string;
 };
@@ -190,6 +192,8 @@ declare type DirectSalesType = {
   bottles_returned?: string;
   max_quantity: number;
   discount?: string;
+  // a supervisor's approval to sell this line by its stock ID (labelled items)
+  tag_approval?: string;
   enhanced_item: {
     stock_id: string;
     description: string;

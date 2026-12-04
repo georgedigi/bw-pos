@@ -62,6 +62,7 @@ export async function submit_enhanced_direct_sale_request(
             ...formattedItem,
             bottles_issued: originalItem?.bottles_issued ?? "",
             bottles_returned: originalItem?.bottles_returned ?? "",
+            tag_approval: originalItem?.tag_approval ?? "",
         };
     });
 
@@ -90,6 +91,9 @@ export async function submit_enhanced_direct_sale_request(
     form_data.append("cust_name", customer_name);
     form_data.append("unique_identifier", uid);
     form_data.append("cust_pin", pin);
+    // this till asks a supervisor before a labelled item sells by its stock ID,
+    // so the server may refuse one that has no approval
+    form_data.append("tag_strict", "1");
 
     // 🎯 ADD DISCOUNT SUMMARY FOR BACKEND (optional - if backend needs it)
     form_data.append("discount_summary", JSON.stringify({

@@ -5,12 +5,13 @@ import { Input } from "./ui/input";
 import { Button } from "./ui/button";
 import { useInventory } from "~/hooks/useInventory";
 import {
+  approve_plain_code,
   fetch_item_details,
-  lookup_grading_tag,
+  lookup_grading_code,
   release_grading_tag,
 } from "~/lib/actions/inventory.actions";
 import { createScanQueue } from "~/lib/scan-queue";
-import { cartIdForNextItem, GRADED_CODE, useCartStore } from "~/store/cart-store";
+import { cartIdForNextItem, useCartStore } from "~/store/cart-store";
 import { toast } from "sonner";
 import { useAuthStore } from "~/store/auth-store";
 import {
@@ -74,6 +75,49 @@ const ItemSearchBox = () => {
   const scanRevision = useRef(0);
   const addingScannedItem = useRef(false);
   const [pendingScans, setPendingScans] = useState(0);
+  // Supervisor approval for a labelled item entered by its stock ID
+  const [approvalCode, setApprovalCode] = useState<string | null>(null);
+  const [approvalUser, setApprovalUser] = useState("");
+  const [approvalPassword, setApprovalPassword] = useState("");
+  const [approvalBusy, setApprovalBusy] = useState(false);
+  const approvalRequest = useRef<{ cart: string; resolve: (approval: string | null) => void } | null>(null);
+
+  const askApproval = (code: string, cart: string) =>
+    new Promise<string | null>((resolve) => {
+      approvalRequest.current = { cart, resolve };
+      setApprovalUser("");
+      setApprovalPassword("");
+      setApprovalCode(code);
+    });
+
+  const closeApproval = (approval: string | null) => {
+    approvalRequest.current?.resolve(approval);
+    approvalRequest.current = null;
+    setApprovalCode(null);
+    setApprovalPassword("");
+    itemSearchRef.current?.focus();
+  };
+
+  const submitApproval = async () => {
+    const request = approvalRequest.current;
+    const auth = useAuthStore.getState();
+    if (!request || !approvalCode || !auth.site_url || !auth.site_company || !auth.account) return;
+    if (!approvalUser.trim() || !approvalPassword) {
+      toast.error("Enter the supervisor's user name and password");
+      return;
+    }
+    setApprovalBusy(true);
+    const approval = await approve_plain_code(
+      auth.site_url, auth.site_company.company_prefix, auth.account.id,
+      approvalUser.trim(), approvalPassword, request.cart, approvalCode,
+    );
+    setApprovalBusy(false);
+    if (!approval) {
+      toast.error("Not authorized");
+      return;
+    }
+    closeApproval(approval);
+  };
 
   useEffect(() => {
     const queue = createScanQueue(setPendingScans);
@@ -477,17 +521,19 @@ const ItemSearchBox = () => {
   // once scanned it cannot go into any other cart, at this till or another,
   // until it is taken off this one or the reservation lapses (15 minutes).
   // Returns false when the code is not a label, or the server could not be
-  // asked, so the scan carries on as a stock item.
+  // asked, so the scan carries on as a stock item; "approval" when it is the
+  // stock ID of an item that sells by its labels, which a supervisor must approve.
   const addLabel = async (
     code: string,
     revision: number,
     auth: ReturnType<typeof useAuthStore.getState>,
-  ): Promise<boolean> => {
+  ): Promise<boolean | "approval"> => {
     const url = auth.site_url!;
     const prefix = auth.site_company!.company_prefix;
     const cartId = cartIdForNextItem();
-    const tag = await lookup_grading_tag(url, prefix, code, cartId);
-    if (!tag) return false;
+    const found = await lookup_grading_code(url, prefix, code, cartId);
+    const tag = found?.tag;
+    if (!tag) return found?.labelled ? "approval" : false;
     const inThisCart = () =>
       useCartStore.getState().currentCart?.items.some((x) => x.item.stock_id === code) ?? false;
     // a reservation this scan took but did not use goes back
@@ -589,7 +635,26 @@ const ItemSearchBox = () => {
         if (!auth.site_url || !auth.site_company || !auth.account) {
           throw new Error("Please sign in before scanning items");
         }
-        if (GRADED_CODE.test(code) && (await addLabel(code, revision, auth))) return;
+        // Every code is checked: a label goes in as a label, and the stock ID
+        // of a labelled item (some do not end in a number) needs a supervisor.
+        const asLabel = await addLabel(code, revision, auth);
+        if (asLabel === true) return;
+        let tagApproval = "";
+        if (asLabel === "approval") {
+          if (revision !== scanRevision.current) return;
+          const stockId = item?.stock_id ?? code;
+          if (useCartStore.getState().currentCart?.items.some((x) => x.item.stock_id === stockId)) {
+            toast.error(`${code} is already in the cart. Scan the label on the piece; a stock ID sells one piece per sale`);
+            return;
+          }
+          const approval = await askApproval(code, cartIdForNextItem());
+          if (revision !== scanRevision.current) return;
+          if (!approval) {
+            toast.error(`${code} was not added. Scan the label on the piece, or ask a supervisor to approve it`);
+            return;
+          }
+          tagApproval = approval;
+        }
         // Price and discount are looked up alongside the stock check, not after
         // it, so the live discount lookup adds no wait to the scan.
         const enhancedLookup = getItemWithDiscounts(code);
@@ -633,7 +698,9 @@ const ItemSearchBox = () => {
           addItemToCart({
             __typename: "direct_sales",
             user: "current_user",
-            max_quantity: details.quantity_available,
+            // an approved stock ID sells one piece
+            max_quantity: tagApproval ? 1 : details.quantity_available,
+            ...(tagApproval ? { tag_approval: tagApproval } : {}),
             item: item ?? fallbackItem,
             details: enhancedData ? {
               ...details,
@@ -691,6 +758,47 @@ const ItemSearchBox = () => {
         />
 
         <Button type="button" onClick={submitScan} disabled={isSubmitting}>Add</Button>
+
+        {/* ── Supervisor approval: labelled item entered by its stock ID ── */}
+        <Dialog open={approvalCode !== null} onOpenChange={(open) => { if (!open && !approvalBusy) closeApproval(null); }}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Supervisor approval needed</DialogTitle>
+              <DialogDescription>
+                {approvalCode} sells by the label on the piece. Scan the label, or have a supervisor
+                approve selling one piece by its stock ID.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <Label>Supervisor user name</Label>
+                <Input
+                  value={approvalUser}
+                  autoComplete="off"
+                  onChange={(e) => setApprovalUser(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>Password</Label>
+                <Input
+                  type="password"
+                  value={approvalPassword}
+                  autoComplete="new-password"
+                  onChange={(e) => setApprovalPassword(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void submitApproval(); } }}
+                />
+              </div>
+            </div>
+            <DialogFooter className="flex-row gap-2">
+              <Button type="button" variant="secondary" className="flex-1" disabled={approvalBusy} onClick={() => closeApproval(null)}>
+                Cancel
+              </Button>
+              <Button type="button" className="flex-1" disabled={approvalBusy} onClick={() => void submitApproval()}>
+                {approvalBusy ? "Checking…" : "Approve"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         {pendingScans > 0 && (
           <span role="status" className="text-sm text-muted-foreground">
             Checking {pendingScans} item{pendingScans === 1 ? "" : "s"}…
