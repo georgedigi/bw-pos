@@ -500,6 +500,61 @@ export async function submit_clear_cart_request(
   }
 }
 
+export type DeleteHeldCartItemResponse = {
+  status: "Success" | "Failed";
+  message: string;
+  ptotal?: string;
+  items_left?: number;
+};
+
+// Removes ONE line from a held cart (separate from update_held_transactions,
+// which clears the whole cart). The approver's credentials go with the call so
+// the ERP checks the edit_cart right itself before it deletes and logs the line.
+export async function submit_delete_held_cart_item_request(
+  site_url: string,
+  company_prefix: string,
+  params: {
+    posid: string; // held cart unique_identifier (same id Clear sends)
+    line_no: number; // 0-based index of the line in pitems
+    item_option_id: string;
+    quantity: string;
+    reason: string;
+    username: string;
+    password: string;
+    user_id: string; // cashier logged in on this POS
+  },
+): Promise<DeleteHeldCartItemResponse> {
+  const form = new FormData();
+  form.append("tp", "delete_held_cart_item");
+  form.append("cp", company_prefix);
+  form.append("posid", params.posid);
+  form.append("line_no", String(params.line_no));
+  form.append("item_option_id", params.item_option_id);
+  form.append("quantity", params.quantity);
+  form.append("reason", params.reason);
+  form.append("username", params.username);
+  form.append("password", params.password);
+  form.append("action", "edit_cart");
+  form.append("user_id", params.user_id);
+
+  try {
+    const response = await axios.postForm<DeleteHeldCartItemResponse>(
+      `${site_url}process.php`,
+      form,
+    );
+    if (!response.data || typeof response.data !== "object") {
+      return {
+        status: "Failed",
+        message: "The ERP does not support deleting a held cart item yet",
+      };
+    }
+    return response.data;
+  } catch (e) {
+    console.error("Failed to delete held cart item", e);
+    return { status: "Failed", message: "Could not reach the ERP" };
+  }
+}
+
 export async function submit_hold_direct_sale_request(
   //receipt_info: CompanyReceiptInfo,
   site_url: string,

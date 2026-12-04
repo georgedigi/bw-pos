@@ -29,7 +29,7 @@ import {
 } from "../ui/table";
 import { cn, transformArrayToCart } from "~/lib/utils";
 import { useCartStore } from "~/store/cart-store";
-import { getCart } from "~/utils/indexeddb";
+import { getCart, setCart } from "~/utils/indexeddb";
 import { toast } from "sonner";
 import { useRouter, useSearchParams } from "next/navigation";
 import { pdf } from "@react-pdf/renderer";
@@ -48,7 +48,9 @@ import {
 import {
   submit_authorization_request,
   submit_clear_cart_request,
+  submit_delete_held_cart_item_request,
 } from "~/lib/actions/user.actions";
+import { Textarea } from "../ui/textarea";
 import { Label } from "@radix-ui/react-label";
 import { Input } from "../ui/input";
 import { set } from "date-fns";
@@ -119,6 +121,16 @@ const TransactionCard = ({ data, status, onRefresh }: TransactionCardProps) => {
     useState<boolean>(false);
   const [authorized, setAuthorized] = useState<boolean>(false);
   const [selectedItems, setSelectedItems] = useState<string[]>([]);
+
+  // Per-line delete on a held cart: reason + approver with the edit_cart right
+  const [lineToDelete, setLineToDelete] = useState<{
+    index: number;
+    item: TransactionInvItem;
+  } | null>(null);
+  const [deleteReason, setDeleteReason] = useState<string>("");
+  const [deleteUsername, setDeleteUsername] = useState<string>("");
+  const [deletePass, setDeletePass] = useState<string>("");
+  const [deleting, setDeleting] = useState<boolean>(false);
 
   const toggleItemSelection = (itemId: string) => {
     if (selectedItems.includes(itemId)) {
@@ -415,6 +427,92 @@ const TransactionCard = ({ data, status, onRefresh }: TransactionCardProps) => {
     }
   };
 
+  const openDeleteLine = (index: number, item: TransactionInvItem) => {
+    if (items.length <= 1) {
+      toast.error("This is the only item in the cart. Use Clear instead.");
+      return;
+    }
+    setDeleteReason("");
+    setDeletePass("");
+    setLineToDelete({ index, item });
+  };
+
+  const closeDeleteLine = () => {
+    if (deleting) return;
+    setLineToDelete(null);
+    setDeleteReason("");
+    setDeletePass("");
+  };
+
+  // Keep the copy of the held cart on this device in step, so Open does not
+  // bring the deleted line back.
+  const removeLineFromLocalCart = async (item: TransactionInvItem) => {
+    try {
+      const localCart = await getCart(`${data.unique_identifier}`);
+      if (!localCart) return;
+      const qty = parseFloat(item.quantity);
+      let idx = localCart.items.findIndex(
+        (x) => x.item.stock_id === item.item_option_id && x.quantity === qty,
+      );
+      if (idx === -1) {
+        idx = localCart.items.findIndex(
+          (x) => x.item.stock_id === item.item_option_id,
+        );
+      }
+      if (idx === -1) return;
+      await setCart({
+        ...localCart,
+        items: localCart.items.filter((_, i) => i !== idx),
+      });
+    } catch (error) {
+      console.error("Failed to update local held cart", error);
+    }
+  };
+
+  const handleDeleteLine = async () => {
+    if (!lineToDelete) return;
+    const reason = deleteReason.trim();
+    if (reason.length < 3) {
+      toast.error("Enter the reason for deleting this item");
+      return;
+    }
+    if (!deleteUsername.trim() || !deletePass) {
+      toast.error("Enter the authorizing username and password");
+      return;
+    }
+    setDeleting(true);
+    try {
+      const response = await submit_delete_held_cart_item_request(
+        site_url!,
+        site_company!.company_prefix,
+        {
+          posid: data.unique_identifier,
+          line_no: lineToDelete.index,
+          item_option_id: lineToDelete.item.item_option_id,
+          quantity: lineToDelete.item.quantity,
+          reason,
+          username: deleteUsername.trim(),
+          password: deletePass,
+          user_id: account?.id ?? "",
+        },
+      );
+      if (response.status === "Success") {
+        await removeLineFromLocalCart(lineToDelete.item);
+        toast.success(`${lineToDelete.item.item_option} removed from held cart`);
+        setLineToDelete(null);
+        setDeleteReason("");
+        setDeletePass("");
+        onRefresh();
+      } else {
+        toast.error(response.message || "Failed to delete item");
+      }
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const isHeld = data.status === "0";
+
   const roles = localStorage.getItem("roles");
 
   return (
@@ -490,12 +588,13 @@ const TransactionCard = ({ data, status, onRefresh }: TransactionCardProps) => {
                 <TableHead>Item</TableHead>
                 <TableHead>Qty</TableHead>
                 <TableHead>Price</TableHead>
+                {isHeld && <TableHead className="w-[36px]" />}
               </TableRow>
             </TableHeader>
             <TableBody>
               {items.length > 0 &&
-                items.map((x) => (
-                  <TableRow key={x.item_option_id}>
+                items.map((x, index) => (
+                  <TableRow key={`${x.item_option_id}-${index}`}>
                     {/* {data.status === "0" && (
                       <TableCell className="w-[20px] text-xs">
                         <Checkbox
@@ -536,6 +635,20 @@ const TransactionCard = ({ data, status, onRefresh }: TransactionCardProps) => {
                     >
                       KES {x.price}
                     </TableCell>
+                    {isHeld && (
+                      <TableCell className="w-[36px] p-1 text-right">
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7 text-red-600 hover:bg-red-100 hover:text-red-700"
+                          title="Delete this item"
+                          aria-label={`Delete ${x.item_option}`}
+                          onClick={() => openDeleteLine(index, x)}
+                        >
+                          <TrashIcon className="h-3.5 w-3.5" />
+                        </Button>
+                      </TableCell>
+                    )}
                   </TableRow>
                 ))}
             </TableBody>
@@ -584,6 +697,85 @@ const TransactionCard = ({ data, status, onRefresh }: TransactionCardProps) => {
             </div>
             <DialogFooter>
               <Button onClick={() => handleAuthorization()}>Authorize</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+        <Dialog
+          open={lineToDelete !== null}
+          onOpenChange={(open) => !open && closeDeleteLine()}
+        >
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Delete item from held cart</DialogTitle>
+              <DialogDescription>
+                POS {data.id}. Only this line is removed; the rest of the cart
+                stays on hold.
+              </DialogDescription>
+            </DialogHeader>
+            {lineToDelete && (
+              <div className="grid gap-4">
+                <div className="flex items-center justify-between rounded-md border p-3 text-sm">
+                  <span className="font-medium">
+                    {lineToDelete.item.item_option}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {lineToDelete.item.quantity} x KES {lineToDelete.item.price}
+                  </span>
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor={`del-reason-${data.id}`}>
+                    Reason <span className="text-red-600">*</span>
+                  </Label>
+                  <Textarea
+                    id={`del-reason-${data.id}`}
+                    placeholder="Why is this item being removed?"
+                    value={deleteReason}
+                    onChange={(e) => setDeleteReason(e.target.value)}
+                    maxLength={255}
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor={`del-user-${data.id}`}>
+                    Authorization username
+                  </Label>
+                  <Input
+                    id={`del-user-${data.id}`}
+                    type="text"
+                    autoComplete="off"
+                    value={deleteUsername}
+                    onChange={(e) => setDeleteUsername(e.target.value)}
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor={`del-pass-${data.id}`}>
+                    Authorization password
+                  </Label>
+                  <Input
+                    id={`del-pass-${data.id}`}
+                    type="password"
+                    autoComplete="new-password"
+                    value={deletePass}
+                    onChange={(e) => setDeletePass(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && handleDeleteLine()}
+                  />
+                </div>
+              </div>
+            )}
+            <DialogFooter className="gap-2">
+              <Button
+                variant="outline"
+                onClick={closeDeleteLine}
+                disabled={deleting}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={handleDeleteLine}
+                disabled={deleting || deleteReason.trim().length < 3}
+              >
+                {deleting ? "Deleting..." : "Delete item"}
+              </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
