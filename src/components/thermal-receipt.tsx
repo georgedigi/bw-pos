@@ -11,6 +11,7 @@ import QrCode from "qrcode";
 
 import { calculateSubtotalAndDiscount } from "~/lib/utils";
 import { RenderItemsSection } from "./RenderItemsSection";
+import { card_receipt_line } from "~/lib/card-terminal";
 
 const styles = StyleSheet.create({
   page: {
@@ -436,7 +437,11 @@ const TransactionReceiptPDF = ({
                   ]}
                 >
                   <Text style={[styles.text]}>{item.Transtype}</Text>
-                  {item.TransID && String(item.TransID) !== "0" ? (
+                  {card_receipt_line(item) ? (
+                    <Text style={[styles.text, { color: "#555" }]}>
+                      {card_receipt_line(item)}
+                    </Text>
+                  ) : item.TransID && String(item.TransID) !== "0" ? (
                     <Text style={[styles.text, { color: "#555" }]}>
                       {`Ref: ${item.TransID}`}
                     </Text>

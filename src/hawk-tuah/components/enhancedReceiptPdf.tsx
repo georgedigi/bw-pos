@@ -20,6 +20,7 @@ import {
 } from "@react-pdf/renderer";
 import QRCode from "qrcode";
 import { formatMoney } from "../utils/formatters";
+import { card_receipt_line } from "~/lib/card-terminal";
 import EnhancedSeparatedItemsSection from "./enhancedSeparatedItemsSection";
 
 const DEFAULT_QR_CODE_DATA = "ESD Device Unreachable";
@@ -211,7 +212,7 @@ const EnhancedTransactionReceiptPDF = ({
         const itemsHeight = enhancedData.items.length * 15 * itemHeightMultiplier;
 
         const discountHeight = (enhancedData.totals.totalSavings > 0) ? 80 : 0; 
-        const paymentsHeight = payments.length * 15; 
+        const paymentsHeight = (payments.length + payments.filter((p) => card_receipt_line(p)).length) * 15; 
 
         // Adds extra padding for receipts with many items
         const extraPadding = enhancedData.items.length > 10 ? 100 : 50;
@@ -225,13 +226,13 @@ const EnhancedTransactionReceiptPDF = ({
         return [200, finalHeight];
     }
 
+    // Change is carried on the cash leg, which is not always the first payment
+    // (e.g. card first, then cash).
     const getBalanceFromPayments = () => {
-        if (payments.length > 0 && payments[0].balance !== undefined) {
-            return typeof payments[0].balance === "string"
-                ? parseFloat(payments[0].balance)
-                : payments[0].balance;
-        }
-        return 0;
+        const withBalance = payments.find((p) => p.balance !== undefined && p.balance !== null);
+        if (!withBalance) return 0;
+        const b = typeof withBalance.balance === "string" ? parseFloat(withBalance.balance) : withBalance.balance;
+        return Number.isFinite(b) ? (b as number) : 0;
     };
 
     const balance = getBalanceFromPayments();
@@ -372,6 +373,11 @@ const EnhancedTransactionReceiptPDF = ({
                                 <Text style={styles.bodyText}>{payment.Transtype}:</Text>
                                 <Text style={styles.bodyText}>{formatMoney(amount)}</Text>
                             </View>
+                            {card_receipt_line(payment) ? (
+                                <View style={styles.totalRow}>
+                                    <Text style={styles.bodyText}>{card_receipt_line(payment)}</Text>
+                                </View>
+                            ) : null}
                             {paymentBalance > 0 && (
                                 <View style={styles.totalRow}>
                                     <Text style={styles.bodyText}>Amount Paid:</Text>

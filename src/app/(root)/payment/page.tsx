@@ -30,6 +30,8 @@ import { DashboardLayout } from "~/components/common/dashboard-layout";
 import Image from "next/image";
 import { Input } from "~/components/ui/input";
 import { useMediaQuery } from "~/hooks/use-media-query";
+import { useCardStore } from "~/store/card-store";
+import { toast } from "sonner";
 const AmountInput = dynamic(() => import("~/components/amount-input-box"), {
   ssr: false,
 });
@@ -56,6 +58,25 @@ const Payment = () => {
   const totalPaid = tallyTotalAmountPaid(paymentCarts);
   const router = useRouter();
   const { customer } = useCustomers();
+
+  // Leaving drops the payments added so far. A card payment in progress must
+  // finish or be cancelled first; an approved one is offered again under Card.
+  const cancelPayment = () => {
+    if (useCardStore.getState().waiting) {
+      toast.error("A card payment is in progress. Wait for it or cancel it in Card first.");
+      return;
+    }
+    const hasCard = paymentCarts.some((c) => c.paymentType === "CARD" && c.payments.length > 0);
+    if (
+      hasCard &&
+      !window.confirm(
+        "This sale has an approved card payment. The customer was charged. Leave anyway? It will be offered again under Card until a sale uses it or it is refunded in the ERP.",
+      )
+    )
+      return;
+    clearPaymentCarts();
+    router.back();
+  };
 
   // Render only one layout. Hiding the other with CSS still mounts it, so every
   // query and effect inside AmountInput/PaymentOptions ran twice per visit.
@@ -150,10 +171,7 @@ const Payment = () => {
       {layoutReady && !isDesktop && (
       <div className="flex flex-col gap-4 p-4 pb-24">
         <Button
-          onClick={() => {
-            clearPaymentCarts();
-            router.back();
-          }}
+          onClick={cancelPayment}
           variant="destructive"
           className="w-full"
         >
@@ -198,10 +216,7 @@ const Payment = () => {
           <ResizablePanel defaultSize={25}>
             <div className="flex h-full flex-col items-start justify-start space-y-4 p-6">
               <Button
-                onClick={() => {
-                  clearPaymentCarts();
-                  router.back();
-                }}
+                onClick={cancelPayment}
                 variant="destructive"
                 className="w-full"
               >

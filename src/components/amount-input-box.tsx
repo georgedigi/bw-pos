@@ -32,6 +32,8 @@ import { EnhancedPaymentSummary, useEnhancedPaymentCalculations } from "~/hawk-t
 import { submit_direct_sale_request_enhanced } from "~/hawk-tuah/actions/enhancedSubmission";
 import EnhancedTransactionReceiptPDF from "~/hawk-tuah/components/enhancedReceiptPdf";
 import { useMediaQuery } from "~/hooks/use-media-query";
+import { useCardStore } from "~/store/card-store";
+import { card_label } from "~/lib/card-terminal";
 
 interface AmountInputProps {
   value: string;
@@ -65,6 +67,9 @@ const AmountInput = ({
   console.log("Current cart: ", currentCart)
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isPrinted, setIsPrinted] = useState<boolean>(false);
+  // A card payment is still open on the card phone: finishing now could leave
+  // the customer charged with no sale, or the sale without the card payment.
+  const cardWaiting = useCardStore((s) => s.waiting);
 
 
   interface CartItem {
@@ -209,6 +214,7 @@ const AmountInput = ({
   useEffect(() => {
     if (!isMobileScreen) return;
     if (isLoading) return;
+    if (useCardStore.getState().waiting) return;
     if (!currentCart || !currentCustomer) return;
     if (!totalPaid || totalPaid < calculations.finalTotal) return;
     if (totalPaid <= 0) return;
@@ -700,6 +706,11 @@ const AmountInput = ({
       return e.returnValue;
     };
 
+    if (useCardStore.getState().waiting) {
+      toast.error("A card payment is still in progress. Wait for it or cancel it in Card.");
+      return;
+    }
+
     try {
       // Validation Checks with Enhanced Messages
       if (!currentCart) {
@@ -1012,7 +1023,7 @@ const AmountInput = ({
                 <ul key={index} className="grid w-full gap-3 font-normal">
                   <li className="flex w-full items-center justify-between space-x-4 px-2">
                     <span className="text-muted-foreground">
-                      {detail.TransID}
+                      {cart.paymentType === "CARD" ? card_label(detail) : detail.TransID}
                     </span>
                     <span className="flex-grow overflow-hidden text-clip text-center">
                       {detail.name}
@@ -1020,12 +1031,21 @@ const AmountInput = ({
                     <span className="text-right">{detail.TransAmount}</span>
                     <span className="text-right">
                       <Trash2Icon
-                        onClick={() =>
+                        onClick={() => {
+                          // A card payment was charged: taking it off the sale
+                          // does not refund it. It is offered again under Card.
+                          if (
+                            cart.paymentType === "CARD" &&
+                            !window.confirm(
+                              "The customer's card was already charged. Remove it from this sale? It will be offered again under Card until a sale uses it or it is refunded in the ERP.",
+                            )
+                          )
+                            return;
                           removeItemFromPayments(
                             cart.paymentType!,
                             detail.TransID,
-                          )
-                        }
+                          );
+                        }}
                         className="h-6 w-6 cursor-pointer text-red-600 hover:h-4 hover:w-4"
                       />
                     </span>
@@ -1041,12 +1061,14 @@ const AmountInput = ({
           onClick={handleProcessInvoice}
           variant={"default"}
           className="w-full"
-          disabled={isLoading}
+          disabled={isLoading || cardWaiting}
         >
           {isLoading ? (
             <>
               <Loader2 size={20} className="animate-spin" /> &nbsp;
             </>
+          ) : cardWaiting ? (
+            <>Waiting for card payment…</>
           ) : (
             <>Submit</>
           )}

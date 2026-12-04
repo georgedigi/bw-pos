@@ -238,6 +238,16 @@ declare type Payment = {
   TransTime: number | string;
   Transtype?: string;
   balance?: number;
+  /** CARD legs only (card terminal, docs/card-terminal-payments-backend.md). */
+  MSISDN?: string;
+  p?: string;
+  Cheque?: string;
+  card_request_id?: string;
+  card_transaction_id?: string;
+  card_reference?: string;
+  card_scheme?: string;
+  card_masked?: string;
+  card_auth_code?: string;
 };
 
 declare type DateParams = {

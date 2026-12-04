@@ -28,6 +28,10 @@ import { removeSpecialCharacters } from "../../lib/utils";
 import { Skeleton } from "../ui/skeleton";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../ui/alert-dialog";
 import { useCartStore } from "~/store/cart-store";
+import { useCardStore } from "~/store/card-store";
+import { has_card_terminal_role } from "~/lib/card-terminal";
+import CardPayment from "../card-payment";
+import { useEnhancedPaymentCalculations } from "~/hawk-tuah/components/enhancedAmountInput";
 
 
 const maskPhone = (value: string | number): string => {
@@ -84,7 +88,13 @@ const PaymentOptions = ({
     }
   }, [loadingMpesaPayments]);
 
-  const { currentCart } = useCartStore();
+  const { currentCart, currentCustomer } = useCartStore();
+  // Card shows only for users the ERP gave the card terminal role.
+  const [cardOn, setCardOn] = useState(false);
+  useEffect(() => setCardOn(has_card_terminal_role(localStorage.getItem("roles"))), []);
+  const [cardDialogOpen, setCardDialogOpen] = useState(false);
+  // Same total the Submit button checks against (with all discounts).
+  const enhancedTotal = useEnhancedPaymentCalculations().finalTotal;
   const total = currentCart ? calculateCartTotal(currentCart) : 0;
   const discount = currentCart ? calculateDiscount(currentCart) : 0;
 
@@ -93,6 +103,7 @@ const PaymentOptions = ({
 
   // Calculate remaining balance
   const balance = total - discount - totalPaid;
+  const cardBalance = Math.round((enhancedTotal - totalPaid) * 100) / 100;
 
   const handleMpesaRowClick = (rowData: Payment) => {
     validateAndAddPayment({
@@ -432,6 +443,44 @@ const PaymentOptions = ({
           </DialogContent>
         </Dialog>
       ))}
+      {cardOn && (
+        <Card
+          onClick={() => setCardDialogOpen(true)}
+          className="cursor-pointer hover:bg-accent focus:bg-accent"
+        >
+          <CardHeader className="flex-col items-center justify-center p-2">
+            <h4 className="text-center text-sm font-normal">CARD</h4>
+          </CardHeader>
+        </Card>
+      )}
+      {cardOn && (
+        <Dialog
+          open={cardDialogOpen}
+          onOpenChange={(open) => {
+            // Closing would stop following the payment on the phone.
+            if (!open && useCardStore.getState().waiting) {
+              toast.warning("A card payment is in progress. Wait for it or cancel it first.");
+              return;
+            }
+            setCardDialogOpen(open);
+          }}
+        >
+          <DialogContent className="max-h-[90dvh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>Card</DialogTitle>
+              <DialogDescription>
+                Balance KES {Math.max(0, cardBalance).toLocaleString(undefined, { maximumFractionDigits: 2 })}. The customer taps their card on the card phone.
+              </DialogDescription>
+            </DialogHeader>
+            <CardPayment
+              balance={Math.max(0, cardBalance)}
+              customer_name={currentCustomer?.br_name ?? ""}
+              sale_ref={currentCart?.cart_id ?? ""}
+              on_added={() => setAmount("")}
+            />
+          </DialogContent>
+        </Dialog>
+      )}
       {manualPayments.length > 0 &&
         manualPayments.map((payment, index) => (
           // <Dialog

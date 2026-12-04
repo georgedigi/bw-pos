@@ -58,6 +58,9 @@ import EnhancedTransactionReceiptPDF from "~/hawk-tuah/components/enhancedReceip
 import { isPrinterAvailable, printViaDeviceBridge } from "~/lib/printing/pos-printer";
 import { submit_direct_sale_request_enhanced } from "~/hawk-tuah/actions/enhancedSubmission";
 import { useEnhancedPaymentCalculations } from "~/hawk-tuah/components/enhancedAmountInput";
+import CardPayment from "./card-payment";
+import { useCardStore } from "~/store/card-store";
+import { has_card_terminal_role } from "~/lib/card-terminal";
 
 const ItemSearchBox = () => {
   const { addItemToPayments, validateAndAddPayment, paymentCarts, clearPaymentCarts } = usePayStore();
@@ -65,7 +68,7 @@ const ItemSearchBox = () => {
   const { getItemWithDiscounts } = useEnhancedInventory();
   const { site_url, site_company, account, receipt_info } = useAuthStore.getState();
   const [dialogOpen, setDialogOpen] = useState<boolean>(false);
-  const { addItemToCart, currentCart, clearCart } = useCartStore();
+  const { addItemToCart, currentCart, clearCart, currentCustomer } = useCartStore();
   const { mutate: updateCartMutate } = useUpdateCart();
   const itemSearchRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
@@ -156,6 +159,11 @@ const ItemSearchBox = () => {
 
   // ── Submission state ────────────────────────────────────────────────────────
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Card tender: only for users with the card terminal role. While a card
+  // payment is open on the phone the sale can't be submitted or the dialog closed.
+  const [cardOn, setCardOn] = useState(false);
+  useEffect(() => setCardOn(has_card_terminal_role(localStorage.getItem("roles"))), []);
+  const cardWaiting = useCardStore((s) => s.waiting);
 
   // ── updateCashPayments — mirrors amount-input-box logic exactly ─────────────
   const updateCashPayments = (paymentCart: PaymentCart[], invoiceTotal: number): PaymentCart[] => {
@@ -232,6 +240,10 @@ const ItemSearchBox = () => {
   // ── Full invoice submission (mirrors handleProcessInvoice in amount-input-box) ─
   const handleSubmitInvoice = async () => {
     if (isSubmitting) return;
+    if (useCardStore.getState().waiting) {
+      toast.error("A card payment is still in progress. Wait for it or cancel it in Card.");
+      return;
+    }
     if (scanQueue.current?.pending) {
       toast.error("Please wait for scanned items to finish adding");
       return;
@@ -809,6 +821,10 @@ const ItemSearchBox = () => {
         <Dialog
           open={dialogOpen}
           onOpenChange={(open) => {
+            if (!open && useCardStore.getState().waiting) {
+              toast.warning("A card payment is in progress. Wait for it or cancel it first.");
+              return;
+            }
             if (!open) {
               if (stkPollRef.current) clearInterval(stkPollRef.current);
               setStkLoading(false); setStkPhone(""); setLookupRef("");
@@ -831,10 +847,23 @@ const ItemSearchBox = () => {
 
             {/* ── Top-level tabs: Mpesa | Accounts ── */}
             <Tabs defaultValue="mpesa" className="flex min-h-0 flex-1 flex-col">
-              <TabsList className="grid w-full grid-cols-2">
+              <TabsList className={`grid w-full ${cardOn ? "grid-cols-3" : "grid-cols-2"}`}>
                 <TabsTrigger value="mpesa">Mpesa</TabsTrigger>
+                {cardOn && <TabsTrigger value="card">Card</TabsTrigger>}
                 <TabsTrigger value="accounts">Accounts</TabsTrigger>
               </TabsList>
+
+              {/* ════ CARD TAB ════ */}
+              {cardOn && (
+                <TabsContent value="card" forceMount className="mt-2 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden">
+                  <CardPayment
+                    balance={Math.max(0, Math.round(balance * 100) / 100)}
+                    customer_name={currentCustomer?.br_name ?? "CASH SALE-POS"}
+                    sale_ref={currentCart?.cart_id ?? ""}
+                    on_added={submitIfCovered}
+                  />
+                </TabsContent>
+              )}
 
               {/* ════ MPESA TAB ════ */}
               <TabsContent value="mpesa" className="mt-2 min-h-0 flex-1 overflow-y-auto">
@@ -1028,11 +1057,13 @@ const ItemSearchBox = () => {
             <div className="border-t pt-3">
               <Button
                 className="w-full"
-                disabled={isSubmitting || paymentCarts.length === 0 || totalPaid < total}
+                disabled={isSubmitting || cardWaiting || paymentCarts.length === 0 || totalPaid < total}
                 onClick={() => void handleSubmitInvoice()}
               >
                 {isSubmitting ? (
                   <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Processing…</>
+                ) : cardWaiting ? (
+                  "Waiting for card payment…"
                 ) : totalPaid >= total && paymentCarts.length > 0 ? (
                   "Process Payment"
                 ) : (
