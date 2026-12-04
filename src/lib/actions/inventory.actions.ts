@@ -253,6 +253,70 @@ export type GradingTag = {
 
 // With `cart`, a label that can be sold is also reserved for that cart, so it
 // cannot be scanned into any other cart until it is released or paid for.
+// What the server knows about a code entered at the till. `labelled` is true
+// when the code is not a label itself but the stock ID of an item that sells by
+// its labels: a supervisor has to approve it (approve_plain_code).
+export type GradingCode = { tag: GradingTag | null; labelled: boolean };
+
+export async function lookup_grading_code(
+  site_url: string,
+  company_prefix: string,
+  code: string,
+  cart?: string,
+): Promise<GradingCode | undefined> {
+  const form_data = new FormData();
+  form_data.append("tp", "gradingtaglookup");
+  form_data.append("cp", company_prefix);
+  form_data.append("code", code);
+  if (cart) form_data.append("cart", cart);
+  try {
+    const response = await axios.postForm<{
+      status?: string;
+      tag?: GradingTag | null;
+      labelled?: number;
+    }>(`${site_url}process.php`, form_data, { timeout: 20000 });
+    if (response.data?.status !== "SUCCESS") return undefined;
+    return { tag: response.data.tag ?? null, labelled: response.data.labelled === 1 };
+  } catch (e) {
+    console.error("tp: gradingtaglookup failed", e);
+    return undefined;
+  }
+}
+
+// A supervisor (a user with the edit cart right) approves selling one piece of
+// a labelled item by its stock ID. Returns the approval to send with that cart
+// line at checkout, or null when the user name or password was not accepted.
+export async function approve_plain_code(
+  site_url: string,
+  company_prefix: string,
+  cashier_id: string,
+  username: string,
+  password: string,
+  cart: string,
+  code: string,
+): Promise<string | null> {
+  const form_data = new FormData();
+  form_data.append("tp", "gradingplainapprove");
+  form_data.append("cp", company_prefix);
+  form_data.append("id", cashier_id);
+  form_data.append("username", username);
+  form_data.append("password", password);
+  form_data.append("cart", cart);
+  form_data.append("code", code);
+  try {
+    const response = await axios.postForm<{ status?: string; approval?: string }>(
+      `${site_url}process.php`,
+      form_data,
+      { timeout: 20000 },
+    );
+    if (response.data?.status !== "Success" || !response.data.approval) return null;
+    return response.data.approval;
+  } catch (e) {
+    console.error("tp: gradingplainapprove failed", e);
+    return null;
+  }
+}
+
 export async function lookup_grading_tag(
   site_url: string,
   company_prefix: string,
