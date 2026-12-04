@@ -80,17 +80,22 @@ const ItemSearchBox = () => {
   const [approvalUser, setApprovalUser] = useState("");
   const [approvalPassword, setApprovalPassword] = useState("");
   const [approvalBusy, setApprovalBusy] = useState(false);
-  const approvalRequest = useRef<{ cart: string; resolve: (approval: string | null) => void } | null>(null);
+  const [approvalQty, setApprovalQty] = useState("1");
+  type StockIdApproval = { approval: string; qty: number };
+  const approvalRequest = useRef<{ cart: string; resolve: (approval: StockIdApproval | null) => void } | null>(null);
 
+  // The supervisor signs for a quantity: the line goes in with that many
+  // pieces and cannot be raised afterwards.
   const askApproval = (code: string, cart: string) =>
-    new Promise<string | null>((resolve) => {
+    new Promise<StockIdApproval | null>((resolve) => {
       approvalRequest.current = { cart, resolve };
       setApprovalUser("");
       setApprovalPassword("");
+      setApprovalQty("1");
       setApprovalCode(code);
     });
 
-  const closeApproval = (approval: string | null) => {
+  const closeApproval = (approval: StockIdApproval | null) => {
     approvalRequest.current?.resolve(approval);
     approvalRequest.current = null;
     setApprovalCode(null);
@@ -102,6 +107,11 @@ const ItemSearchBox = () => {
     const request = approvalRequest.current;
     const auth = useAuthStore.getState();
     if (!request || !approvalCode || !auth.site_url || !auth.site_company || !auth.account) return;
+    const qty = Number(approvalQty);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 1000) {
+      toast.error("Enter the number of pieces (1 or more)");
+      return;
+    }
     if (!approvalUser.trim() || !approvalPassword) {
       toast.error("Enter the supervisor's user name and password");
       return;
@@ -109,14 +119,14 @@ const ItemSearchBox = () => {
     setApprovalBusy(true);
     const approval = await approve_plain_code(
       auth.site_url, auth.site_company.company_prefix, auth.account.id,
-      approvalUser.trim(), approvalPassword, request.cart, approvalCode,
+      approvalUser.trim(), approvalPassword, request.cart, approvalCode, qty,
     );
     setApprovalBusy(false);
     if (!approval) {
       toast.error("Not authorized");
       return;
     }
-    closeApproval(approval);
+    closeApproval({ approval, qty });
   };
 
   useEffect(() => {
@@ -640,11 +650,12 @@ const ItemSearchBox = () => {
         const asLabel = await addLabel(code, revision, auth);
         if (asLabel === true) return;
         let tagApproval = "";
+        let approvedQty = 1;
         if (asLabel === "approval") {
           if (revision !== scanRevision.current) return;
           const stockId = item?.stock_id ?? code;
           if (useCartStore.getState().currentCart?.items.some((x) => x.item.stock_id === stockId)) {
-            toast.error(`${code} is already in the cart. Scan the label on the piece; a stock ID sells one piece per sale`);
+            toast.error(`${code} is already in the cart. Remove that line and enter it again with the full quantity for the supervisor to approve`);
             return;
           }
           const approval = await askApproval(code, cartIdForNextItem());
@@ -653,7 +664,8 @@ const ItemSearchBox = () => {
             toast.error(`${code} was not added. Scan the label on the piece, or ask a supervisor to approve it`);
             return;
           }
-          tagApproval = approval;
+          tagApproval = approval.approval;
+          approvedQty = approval.qty;
         }
         // Price and discount are looked up alongside the stock check, not after
         // it, so the live discount lookup adds no wait to the scan.
@@ -668,6 +680,10 @@ const ItemSearchBox = () => {
         if (!details) { toast.error(`Item not found: ${code}`); return; }
         if (details.quantity_available <= 0) {
           toast.error(`Item is out of stock: ${code}`);
+          return;
+        }
+        if (tagApproval && approvedQty > details.quantity_available) {
+          toast.error(`${code}: ${approvedQty} approved but only ${details.quantity_available} in stock. Enter it again with a smaller quantity`);
           return;
         }
         const enhancedData = await enhancedLookup;
@@ -698,15 +714,15 @@ const ItemSearchBox = () => {
           addItemToCart({
             __typename: "direct_sales",
             user: "current_user",
-            // an approved stock ID sells one piece
-            max_quantity: tagApproval ? 1 : details.quantity_available,
+            // an approved stock ID sells the quantity the supervisor signed for, no more
+            max_quantity: tagApproval ? approvedQty : details.quantity_available,
             ...(tagApproval ? { tag_approval: tagApproval } : {}),
             item: item ?? fallbackItem,
             details: enhancedData ? {
               ...details,
               price: enhancedData.has_discount ? enhancedData.discounted_price : parseFloat(enhancedData.price),
             } : details,
-            quantity: 1,
+            quantity: tagApproval ? approvedQty : 1,
             discount: "0.00",
             enhanced_item: enhancedData,
           });
@@ -766,10 +782,21 @@ const ItemSearchBox = () => {
               <DialogTitle>Supervisor approval needed</DialogTitle>
               <DialogDescription>
                 {approvalCode} sells by the label on the piece. Scan the label, or have a supervisor
-                approve selling one piece by its stock ID.
+                approve the number of pieces to sell by its stock ID.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-3">
+              <div className="space-y-1">
+                <Label>Number of pieces</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  step={1}
+                  inputMode="numeric"
+                  value={approvalQty}
+                  onChange={(e) => setApprovalQty(e.target.value)}
+                />
+              </div>
               <div className="space-y-1">
                 <Label>Supervisor user name</Label>
                 <Input
@@ -794,7 +821,7 @@ const ItemSearchBox = () => {
                 Cancel
               </Button>
               <Button type="button" className="flex-1" disabled={approvalBusy} onClick={() => void submitApproval()}>
-                {approvalBusy ? "Checking…" : "Approve"}
+                {approvalBusy ? "Checking…" : `Approve ${Number(approvalQty) > 0 ? approvalQty : ""} piece${Number(approvalQty) === 1 ? "" : "s"}`}
               </Button>
             </DialogFooter>
           </DialogContent>
