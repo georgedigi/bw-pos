@@ -236,7 +236,7 @@ const EnhancedTransactionReceiptPDF = ({
     };
 
     const balance = getBalanceFromPayments();
-    const dumbassShit = QRCode.toDataURL(DEFAULT_QR_CODE_DATA);
+
 
     // Receipt Page Component
     const ReceiptPage = ({ isOriginal }: { isOriginal: boolean }) => (
@@ -390,7 +390,7 @@ const EnhancedTransactionReceiptPDF = ({
 
                 <View style={styles.totalRow}>
                     <Text style={styles.bodyText}>Balance:</Text>
-                    <Text style={[styles.bodyText, balance < 0 && styles.negativeText]}>
+                    <Text style={[styles.bodyText, balance < 0 ? styles.negativeText : {}]}>
                         {formatMoney(balance)}
                     </Text>
                 </View>
@@ -415,13 +415,11 @@ const EnhancedTransactionReceiptPDF = ({
                     <Image
                         src={qrCodeUrl}
                         style={{ width: 70, height: 70 }}
-                        alt="QR Code"
                     />
                 ) : (
                     <Image
-                        src={dumbassShit}
+                        src={() => QRCode.toDataURL(data.qrCode || DEFAULT_QR_CODE_DATA)}
                         style={styles.qrCode}
-                        alt="QR Code Placeholder"
                     />
                 )}
 

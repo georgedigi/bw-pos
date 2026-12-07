@@ -583,7 +583,7 @@ open Card Terminal and pick the counter.
     `CARD_ALREADY_USED`.
 12. Send a sale with a forged `card_request_id`, a changed amount, or another sale's request → refused.
 13. Send a CARD leg with no `card_request_id` → refused.
-14. Unlink the phone from the POS (Counter → Unlink) → the phone shows "Choose your counter".
+14. Unlink the phone from the POS (Settings → Card payments → Unlink) → the phone shows "Choose your counter".
 15. A user without the role → no CARD tender.
 16. Z report and shift close show CARD as its own line. Daily reconciliation lists test 2's transaction.
 
@@ -594,7 +594,8 @@ open Card Terminal and pick the counter.
 | File | What |
 |---|---|
 | `src/lib/card-terminal.ts` | the calls above, the role key, the CARD leg |
-| `src/components/card-payment.tsx` | the CARD panel: counter, phones, send, follow, cancel, approved-not-on-a-sale |
+| `src/components/card-payment.tsx` | the CARD panel: automatic registration, phone status, send, follow, cancel, approved-not-on-a-sale |
+| `src/components/card-terminal-settings.tsx` | Settings → Card payments: counter setup/name, linked phones and unlinking |
 | `src/store/card-store.ts` | counter name per browser, and "a card payment is open" (blocks Submit and leaving) |
 | `src/components/common/payment-options.tsx` | CARD tile on the Pay page |
 | `src/components/item-searchbox.tsx` | CARD tab in the phone-size Pay Now dialog |

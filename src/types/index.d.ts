@@ -194,7 +194,7 @@ declare type DirectSalesType = {
   discount?: string;
   // a supervisor's approval to sell this line by its stock ID (labelled items)
   tag_approval?: string;
-  enhanced_item: {
+  enhanced_item?: {
     stock_id: string;
     description: string;
     rate: string;

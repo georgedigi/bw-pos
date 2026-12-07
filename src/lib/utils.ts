@@ -635,6 +635,12 @@ export function transformArrayToCart(input: TransactionReportItem): Cart {
         kit: item.kit,
         units: "",
         mb_flag: "",
+        branch_name: input.branch_name,
+        pulldown: "0",
+        item: item.item_option,
+        price: item.price,
+        selling_price: item.price,
+        balance: item.quantityAval,
       },
       details: {
         price: parseFloat(item.price),

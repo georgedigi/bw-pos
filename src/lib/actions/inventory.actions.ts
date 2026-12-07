@@ -211,7 +211,7 @@ export async function fetchAllItemsInSiteInventory(
   form_data.append("type", "Sales");
 
   try {
-    const response = await axios.postForm<PriceList[]>(
+    const response = await axios.postForm<(PriceList & Partial<InventoryItem>)[]>(
       `${site_url}process.php`,
       form_data,
     );

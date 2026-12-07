@@ -127,6 +127,7 @@ test('barcode input ignores base-code prefixes, survives pending lookups, and co
   const added = [];
   const errors = [];
   let finishLookup;
+  let finishNextLookup;
   const stockResponse = new Promise((resolve) => { finishLookup = resolve; });
   let queue;
   let onCartChange;
@@ -137,10 +138,12 @@ test('barcode input ignores base-code prefixes, survives pending lookups, and co
   const imports = {
     react: { ...react, default: react },
     '~/hooks/useInventory': { useInventory: () => ({ inventory: [{ stock_id: 'AC0005', kit: '0' }, { stock_id: 'AC0005-G2-003H3', kit: '0' }] }) },
-    '~/lib/actions/inventory.actions': { fetch_item_details: async (...args) => { requests.push(args); return stockResponse; } },
+    '~/lib/actions/inventory.actions': { lookup_grading_code: async () => null, fetch_item_details: async (...args) => { requests.push(args); return requests.length === 1 ? stockResponse : new Promise(resolve => { finishNextLookup = resolve; }); } },
     '~/lib/scan-queue': { createScanQueue: (notify) => (queue = createScanQueue(notify)) },
-    '~/store/cart-store': { useCartStore: cartStore },
+    '~/store/cart-store': { useCartStore: cartStore, cartIdForNextItem: () => 'scan-test-cart' },
     '~/store/auth-store': { useAuthStore: { getState: () => auth, subscribe: () => () => {} } },
+    '~/store/card-store': { useCardStore: Object.assign((selector) => selector({ waiting: false }), { getState: () => ({ waiting: false }) }) },
+    '~/lib/card-terminal': { has_card_terminal_role: () => false },
     '~/store/pay-store': { usePayStore: () => ({ paymentCarts: [] }) },
     '~/hooks/use-payments': { useManualPayments: () => ({ manualPayments: [] }), useMpesaPayments: () => ({ mpesaPayments: [] }) },
     '../hooks/use-cart': { useUpdateCart: () => ({ mutate: () => {} }) },
@@ -161,6 +164,8 @@ test('barcode input ignores base-code prefixes, survives pending lookups, and co
       if (found) return found;
     }
   };
+  const previousStorage = global.localStorage;
+  global.localStorage = { getItem: () => null };
   const previousWindow = global.window;
   global.window = { addEventListener() {}, removeEventListener() {} };
   const cleanups = [];
@@ -178,7 +183,7 @@ test('barcode input ignores base-code prefixes, survives pending lookups, and co
     const enter = { key: 'Enter', nativeEvent: { isComposing: false }, preventDefault() {} };
     input.props.onKeyDown(enter);
     input.props.onKeyDown(enter);
-    await Promise.resolve();
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(requests.length, 1);
     assert.equal(requests[0][3], barcode);
     input = findInput(render());
@@ -191,14 +196,16 @@ test('barcode input ignores base-code prefixes, survives pending lookups, and co
     assert.equal(findInput(render()).props.value, 'NEXT-BARCODE', 'late response cannot erase the next scan');
     input = findInput(render());
     input.props.onKeyDown({ ...enter, key: 'Tab' });
-    await Promise.resolve();
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(requests.length, 2, 'Tab also completes a scan');
     onCartChange({ currentCart: { cart_id: 'different-cart' } }, { currentCart: null });
+    finishNextLookup({ price: 50, quantity_available: 3, tax_mode: 1 });
     await queue.drain();
     assert.equal(added.length, 1, 'late stock response cannot add to a different cart');
     assert.deepEqual(errors, []);
   } finally {
     for (const cleanup of cleanups) if (typeof cleanup === 'function') cleanup();
     global.window = previousWindow;
+    global.localStorage = previousStorage;
   }
 });

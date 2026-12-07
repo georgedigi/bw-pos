@@ -1,4 +1,5 @@
 "use client";
+import { isSaleSuccess, saleErrorMessage } from "~/lib/sale-response";
 import { ScanBarcodeIcon, Loader2, SearchCodeIcon } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import { Input } from "./ui/input";
@@ -159,6 +160,8 @@ const ItemSearchBox = () => {
 
   // ── Submission state ────────────────────────────────────────────────────────
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const invoiceInFlight = useRef(false);
+  const [saleError, setSaleError] = useState<string | null>(null);
   // Card tender: only for users with the card terminal role. While a card
   // payment is open on the phone the sale can't be submitted or the dialog closed.
   const [cardOn, setCardOn] = useState(false);
@@ -239,7 +242,7 @@ const ItemSearchBox = () => {
 
   // ── Full invoice submission (mirrors handleProcessInvoice in amount-input-box) ─
   const handleSubmitInvoice = async () => {
-    if (isSubmitting) return;
+    if (isSubmitting || invoiceInFlight.current) return;
     if (useCardStore.getState().waiting) {
       toast.error("A card payment is still in progress. Wait for it or cancel it in Card.");
       return;
@@ -272,6 +275,8 @@ const ItemSearchBox = () => {
       return;
     }
 
+    invoiceInFlight.current = true;
+    setSaleError(null);
     setIsSubmitting(true);
     const beforeUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
     window.addEventListener("beforeunload", beforeUnload);
@@ -279,8 +284,7 @@ const ItemSearchBox = () => {
     try {
       const payments = updateCashPayments(freshCarts, total);
 
-      const result = await Promise.race([
-        submit_direct_sale_request_enhanced(
+      const result = await submit_direct_sale_request_enhanced(
           site_url!,
           site_company!.company_prefix,
           account!.id,
@@ -291,37 +295,15 @@ const ItemSearchBox = () => {
           customer.br_name,
           freshCart.cart_id,
           "",
-        ),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("Request timed out")), 45000)
-        ),
-      ]);
+        );
 
       if (!result || typeof result !== "object") {
-        toast.error("Invalid response from server");
-        return;
+        throw new Error(saleErrorMessage(result));
       }
 
       const response = result as Record<string, unknown>;
 
-      if ((response.status as string)?.toLowerCase() === "failed") {
-        const msg = (response.Message ?? response.reason ?? "Transaction failed") as string;
-        if (msg.includes("Unique Identifier already Exist")) {
-          toast.error("This cart was already processed. Please start a new cart.");
-          clearCart();
-          clearPaymentCarts();
-        } else {
-          toast.error(msg);
-        }
-        return;
-      }
-
-      const isSuccess =
-        (response.status as string)?.toLowerCase() === "success" ||
-        (response.message as string)?.toLowerCase() === "success" ||
-        (response.Message as string)?.toLowerCase() === "success";
-
-      if (isSuccess) {
+      if (isSaleSuccess(response)) {
         toast.success("Invoice processed successfully");
         localStorage.setItem("transaction_history", JSON.stringify(response));
 
@@ -338,14 +320,15 @@ const ItemSearchBox = () => {
         clearPaymentCarts();
         setDialogOpen(false);
       } else {
-        const msg = (response.Message ?? response.reason ?? "Transaction failed") as string;
-        toast.error(msg);
+        throw new Error(saleErrorMessage(response));
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Unexpected error";
+      setSaleError(msg);
       toast.error(msg);
     } finally {
       window.removeEventListener("beforeunload", beforeUnload);
+      invoiceInFlight.current = false;
       setIsSubmitting(false);
     }
   };
@@ -720,7 +703,7 @@ const ItemSearchBox = () => {
             } : details,
             quantity: 1,
             discount: "0.00",
-            enhanced_item: enhancedData,
+            enhanced_item: enhancedData ?? undefined,
           });
         } finally {
           addingScannedItem.current = false;
@@ -1053,6 +1036,7 @@ const ItemSearchBox = () => {
               </TabsContent>
             </Tabs>
 
+            {saleError && <p role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-700 dark:text-red-300">{saleError}</p>}
             {/* ── Sticky submit button ── */}
             <div className="border-t pt-3">
               <Button

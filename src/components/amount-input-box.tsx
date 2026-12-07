@@ -34,6 +34,7 @@ import EnhancedTransactionReceiptPDF from "~/hawk-tuah/components/enhancedReceip
 import { useMediaQuery } from "~/hooks/use-media-query";
 import { useCardStore } from "~/store/card-store";
 import { card_label } from "~/lib/card-terminal";
+import { isSaleSuccess, saleErrorMessage } from "~/lib/sale-response";
 
 interface AmountInputProps {
   value: string;
@@ -210,20 +211,27 @@ const AmountInput = ({
     }
   }, [currentCart, router, paidStatus]);
 
-  // Auto-submit on mobile when balance is fully paid
-  useEffect(() => {
-    if (!isMobileScreen) return;
-    if (isLoading) return;
-    if (useCardStore.getState().waiting) return;
-    if (!currentCart || !currentCustomer) return;
-    if (!totalPaid || totalPaid < calculations.finalTotal) return;
-    if (totalPaid <= 0) return;
+  const submittingInvoice = React.useRef(false);
+  const autoSubmittedPayment = React.useRef<string | null>(null);
 
-    // Auto-process on mobile when fully paid
-    console.log("Mobile auto-submit triggered: totalPaid =", totalPaid, "finalTotal =", calculations.finalTotal);
+  // Approved card legs can complete a sale on any screen size.
+  useEffect(() => {
+    const cardPayments = paymentCarts
+      .filter((cart) => cart.paymentType === "CARD")
+      .flatMap((cart) => cart.payments);
+    if (!isMobileScreen && cardPayments.length === 0) return;
+    if (isLoading || submittingInvoice.current || cardWaiting) return;
+    if (!currentCart || !currentCustomer) return;
+    if (totalPaid <= 0 || totalPaid < calculations.finalTotal) return;
+
+    // One automatic attempt per payment state; a failed booking stays available
+    // for an explicit retry without charging the card again.
+    const paymentKey = JSON.stringify([currentCart.cart_id, calculations.finalTotal, paymentCarts]);
+    if (autoSubmittedPayment.current === paymentKey) return;
+    autoSubmittedPayment.current = paymentKey;
     void handleProcessInvoice();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [totalPaid, calculations.finalTotal, isMobileScreen]);
+  }, [totalPaid, calculations.finalTotal, isMobileScreen, cardWaiting, paymentCarts, currentCart, currentCustomer]);
 
   // const updateCashPayments = (
   //   paymentCart: PaymentCart[],
@@ -692,13 +700,7 @@ const AmountInput = ({
   };
 
   const handleProcessInvoice = async () => {
-    if (isLoading) return;
-
-    const timeoutPromise = new Promise((_, reject) => {
-      setTimeout(() => {
-        reject(new Error('Request timed out after 60 seconds'));
-      }, 45000);
-    });
+    if (isLoading || submittingInvoice.current) return;
 
     const beforeUnloadHandler = (e: BeforeUnloadEvent) => {
       e.preventDefault();
@@ -711,22 +713,21 @@ const AmountInput = ({
       return;
     }
 
+    submittingInvoice.current = true;
     try {
       // Validation Checks with Enhanced Messages
       if (!currentCart) {
-        toast.error("Your cart is empty. Please add items to proceed.");
         throw new Error("Cart is empty.");
       }
       if (!currentCustomer) {
-        toast.error("Please select a customer.");
         throw new Error("Customer not selected.");
       }
       if (!totalPaid || totalPaid < calculations.finalTotal) {
-        toast.error("Insufficient payment. Please check the total amount.");
         throw new Error("Insufficient funds.");
       }
 
       setIsLoading(true);
+      setSubmissionError(null);
       window.addEventListener("beforeunload", beforeUnloadHandler);
 
       // Finalize payments for submission
@@ -736,9 +737,8 @@ const AmountInput = ({
 
       const startApiTime = Date.now();
 
-      // Wrap the API call in a Promise.race with the timeout
-      const result = await Promise.race([
-        submit_direct_sale_request_enhanced(  // ✅ NEW ENHANCED FUNCTION
+      // The shared HTTP client applies the checkout timeout.
+      const result = await submit_direct_sale_request_enhanced(  // ✅ NEW ENHANCED FUNCTION
           site_url!,
           site_company!.company_prefix,
           account!.id,
@@ -749,16 +749,13 @@ const AmountInput = ({
           currentCustomer.br_name,
           currentCart.cart_id,
           pin
-        ),
-        timeoutPromise
-      ]);
+        );
 
       const endApiTime = Date.now();
-      console.log("Api Request Time: ", startApiTime - endApiTime);
+      console.log("Api Request Time: ", endApiTime - startApiTime);
 
       // Type guard to ensure result is of correct type
       if (!result || typeof result !== 'object') {
-        toast.error("Invalid response received from server");
         throw new Error("Invalid response from server");
       }
 
@@ -766,24 +763,7 @@ const AmountInput = ({
 
       console.log('Server response:', response);
 
-      // Check for Failed status first
-      if (response.status?.toLowerCase() === 'failed') {
-        const errorMessage = response.Message || response.reason || "Transaction failed";
-
-        // Handle duplicate cart ID case
-        if (errorMessage.includes("Unique Identifier already Exist")) {
-          toast.error("This cart has already been processed. Please create a new cart.");
-          cleanupAfterInvoice(); // Clear the cart if it's a duplicate submission
-        } else {
-          toast.error(errorMessage);
-        }
-        throw new Error(errorMessage);
-      }
-
-      // Success case - check for 'Success' status or message
-      if (response.status?.toLowerCase() === 'success' ||
-        response.message?.toLowerCase() === 'success' ||
-        response.Message?.toLowerCase() === 'success') {
+      if (isSaleSuccess(response)) {
         toast.success("Invoice processed successfully");
         setPaidStatus(true);
         localStorage.setItem("transaction_history", JSON.stringify(response));
@@ -803,8 +783,7 @@ const AmountInput = ({
         }
       } else {
         // Unexpected response status
-        const errorMessage = response.Message || response.reason || "Transaction failed, please check your network connection";
-        toast.error(errorMessage);
+        const errorMessage = saleErrorMessage(response);
         throw new Error(errorMessage);
       }
 
@@ -812,20 +791,13 @@ const AmountInput = ({
       console.error("Process invoice error:", error);
       let errorMessage = "Unexpected error occurred";
 
-      if (error instanceof Error) {
-        errorMessage = error.message;
-        // Special handling for timeout error
-        if (error.message === 'Request timed out after 45 seconds') {
-          toast.error("The request timed out. Please try again.");
-          // cleanupAfterInvoice(); 
-        } else {
-          toast.error(errorMessage);
-        }
-      }
+      if (error instanceof Error) errorMessage = error.message;
+      toast.error(errorMessage);
 
       setSubmissionError(errorMessage);
     } finally {
       window.removeEventListener("beforeunload", beforeUnloadHandler);
+      submittingInvoice.current = false;
       setIsLoading(false);
     }
   };
@@ -865,7 +837,7 @@ const AmountInput = ({
           data={data}
           receipt_info={receipt_info!}
           account={account!}
-          duplicate={true}
+          duplicate={false}
         />
       ).toBlob();
 
@@ -913,7 +885,7 @@ const AmountInput = ({
           document.body.removeChild(iframe);
           URL.revokeObjectURL(url);
           setIsPrinted(true);
-          window.location.reload();
+
         }
       }, 50000);
 
@@ -921,6 +893,7 @@ const AmountInput = ({
       console.error("Failed to print document:", error);
       toast.error("Failed to print document. You can reprint from transaction history.");
       setIsPrinted(false);
+      throw error;
     }
   };
 
@@ -1056,6 +1029,12 @@ const AmountInput = ({
           ))}
         </div>
       </div>
+      {submissionError && (
+        <div role="alert" className="mx-6 rounded-lg border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-700 dark:text-red-300">
+          <p className="font-semibold">Sale not completed</p>
+          <p className="mt-1">{submissionError}</p>
+        </div>
+      )}
       <div className="flex w-full justify-end px-6">
         <Button
           onClick={handleProcessInvoice}

@@ -366,7 +366,7 @@ export async function fetch_pos_transactions_report(
   form_data.append("end_date", edate_);
 
   try {
-    const response = await axios.postForm<SalesReceiptInformation>(
+    const response = await axios.postForm<TransactionReportItem[]>(
       `${site_url}process.php`,
       form_data,
     );
@@ -377,7 +377,7 @@ export async function fetch_pos_transactions_report(
     }
     // console.log("response", response.data);
 
-    return response.data;
+    return Array.isArray(response.data) ? response.data : [];
   } catch (error) {
     if (axios.isAxiosError(error)) {
       console.log(error);

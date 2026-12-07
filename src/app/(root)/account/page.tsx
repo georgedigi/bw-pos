@@ -1,6 +1,8 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { CardTerminalSettings } from '~/components/card-terminal-settings'
+import { has_card_terminal_role } from '~/lib/card-terminal'
 import Link from 'next/link'
 import { DashboardLayout } from '~/components/common/dashboard-layout'
 import {
@@ -30,6 +32,8 @@ import { toast } from 'sonner'
 
 export default function AccountPage() {
   const { site_company, account, receipt_info, site_url } = useAuthStore()
+  const [cardOn, setCardOn] = useState(false)
+  useEffect(() => setCardOn(has_card_terminal_role(localStorage.getItem('roles'))), [])
   const [oldPassword, setOldPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -96,8 +100,10 @@ export default function AccountPage() {
             <Link href="#" className="font-semibold text-primary">
               General
             </Link>
+            {cardOn && <Link href="#card-payments">Card payments</Link>}
           </nav>
           <div className="grid gap-6">
+            {cardOn && <CardTerminalSettings />}
             <Card>
               <CardHeader>
                 <CardTitle>Store Name</CardTitle>

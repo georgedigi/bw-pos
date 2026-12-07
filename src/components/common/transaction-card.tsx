@@ -59,6 +59,7 @@ import EnhancedTransactionReceiptPDF from "~/hawk-tuah/components/enhancedReceip
 const transformToReceiptFormat = (trans: TransactionReportItem): SalesReceiptInformation => {
   return {
     "0": {
+      ...trans,
       id: trans.id,
       rcp_no: trans.rcp_no,
       ptype: trans.ptype,
@@ -95,10 +96,13 @@ const transformToReceiptFormat = (trans: TransactionReportItem): SalesReceiptInf
     ttpAuto: null,
     weight: 0,
     posSaleInsertId: parseInt(trans.id),
-    qrCode: "",
-    qrDate: "",
-    controlCode: "",
-    middlewareInvoiceNumber: ""
+    qrCode: trans.qrCode ?? "",
+    qrDate: trans.qrDate ?? "",
+    controlCode: trans.controlCode ?? "",
+    middlewareInvoiceNumber: trans.middlewareInvoiceNumber ?? "",
+    mpesaRef: null,
+    status: "Success",
+    discount_summary: trans.discount_summary ?? ""
   };
 };
 

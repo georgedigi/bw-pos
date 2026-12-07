@@ -1,4 +1,5 @@
 "use client";
+import { isSaleSuccess } from "~/lib/sale-response";
 import React, { useEffect, useState } from "react";
 import { DashboardLayout } from "~/components/common/dashboard-layout";
 import { fetch_pos_transactions_report } from "~/lib/actions/user.actions";
@@ -105,7 +106,7 @@ const useTransactionSummary = (trans: TransactionReportItem | null) => {
       } else {
         // Complete fallback calculation
         subtotalAfterItemDiscounts = items.reduce((acc, item) => {
-          const total = parseFloat(item.total || "0");
+          const total = Number(item.total || 0);
           return acc + total;
         }, 0);
         finalTotal = parseFloat(trans.ptotal || "0");
@@ -113,7 +114,7 @@ const useTransactionSummary = (trans: TransactionReportItem | null) => {
 
       const totalSavings = automaticDiscounts + manualDiscounts + bulkDiscountAmount;
 
-      const change = payments.length > 0 ? parseFloat(payments[0].balance || "0") : 0;
+      const change = payments.length > 0 ? Number(payments[0]?.balance || 0) : 0;
       const totalPaid = finalTotal + change; // Caveman math: what they paid = cost + change....no judgement here punk!
       const vatAmount = parseFloat(trans.vat_amount || "0");
 
@@ -201,12 +202,12 @@ const EnhancedTransactionSummary = ({ summary }: { summary: ReturnType<typeof us
                         {formatMoney(parseFloat(item.original_price || item.price) * parseInt(item.quantity))}
                       </p>
                       <p className="text-sm font-semibold text-green-600">
-                        {formatMoney(parseFloat(item.total || "0"))}
+                        {formatMoney(Number(item.total || 0))}
                       </p>
                     </div>
                   ) : (
                     <p className="text-sm font-semibold">
-                      {formatMoney(parseFloat(item.total || "0"))}
+                      {formatMoney(Number(item.total || 0))}
                     </p>
                   )}
                 </div>
@@ -305,7 +306,7 @@ const EnhancedTransactionSummary = ({ summary }: { summary: ReturnType<typeof us
               <CardContent className="p-2">
                 <div className="flex justify-between text-sm">
                   <span className="text-blue-700">{payment.Transtype}</span>
-                  <span className="font-medium text-blue-900">{formatMoney(parseFloat(payment.TransAmount))}</span>
+                  <span className="font-medium text-blue-900">{formatMoney(Number(payment.TransAmount))}</span>
                 </div>
               </CardContent>
             </Card>
@@ -325,6 +326,7 @@ const EnhancedTransactionSummary = ({ summary }: { summary: ReturnType<typeof us
 const transformToReceiptFormat = (trans: TransactionReportItem): SalesReceiptInformation => {
   return {
     "0": {
+      ...trans,
       id: trans.id,
       rcp_no: trans.rcp_no,
       ptype: trans.ptype,
@@ -361,10 +363,13 @@ const transformToReceiptFormat = (trans: TransactionReportItem): SalesReceiptInf
     ttpAuto: null,
     weight: 0,
     posSaleInsertId: parseInt(trans.id),
-    qrCode: "",
-    qrDate: "",
-    controlCode: "",
-    middlewareInvoiceNumber: ""
+    qrCode: trans.qrCode ?? "",
+    qrDate: trans.qrDate ?? "",
+    controlCode: trans.controlCode ?? "",
+    middlewareInvoiceNumber: trans.middlewareInvoiceNumber ?? "",
+    mpesaRef: null,
+    status: "Success",
+    discount_summary: trans.discount_summary ?? ""
   };
 };
 
@@ -383,7 +388,8 @@ const EnhancedPaid = () => {
   const getStoredTransaction = (): SalesReceiptInformation | null => {
     try {
       const tr = localStorage.getItem("transaction_history");
-      return tr ? JSON.parse(tr) : null;
+      const parsed: unknown = tr ? JSON.parse(tr) : null;
+      return isSaleSuccess(parsed) ? parsed : null;
     } catch (error) {
       console.error("Error parsing stored transaction:", error);
       return null;
@@ -404,20 +410,8 @@ const EnhancedPaid = () => {
         return; // Exit early, don't bother fetching from server
       }
 
-      // If not in storage, fallback to server fetch
-      const pos_transactions_report = await fetch_pos_transactions_report(
-        site_company!,
-        account!,
-        site_url!,
-        toDate(new Date()),
-        toDate(new Date())
-      );
-
-      if (pos_transactions_report && pos_transactions_report.length > 0) {
-        setTrans(pos_transactions_report[0]);
-      } else {
-        setError("No transaction data available");
-      }
+      // Never substitute another cashier's/latest sale for this receipt.
+      setError("No confirmed receipt is available for this sale. Check Transactions.");
     } catch (error) {
       console.error("Failed to fetch transactions:", error);
       setError("Failed to load transaction data");

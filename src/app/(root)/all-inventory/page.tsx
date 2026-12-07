@@ -51,8 +51,8 @@ const AllInventoryPage = () => {
 
     const transformedData: StockItem[] = siteInventory.map(item => ({
       stock_id: item.stock_id,
-      item: item.description || item.item, 
-      selling_price: item.price || item.selling_price,
+      item: item.description || item.item || item.stock_id,
+      selling_price: item.price || item.selling_price || "0",
       pulldown: item.pulldown || "0",
       balance: item.balance,
       branch_name: item.branch_name,

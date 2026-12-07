@@ -9,6 +9,7 @@
  */
 
 import axios from 'axios';
+import { saleErrorMessage } from '../../lib/sale-response';
 import {
     calculateSubmissionData,
     formatItemsForSubmission,
@@ -108,65 +109,27 @@ export async function submit_enhanced_direct_sale_request(
         if (navigator.onLine) {
             const response = await axios.postForm<
                 SalesReceiptInformation | OfflineSalesReceiptInformation
-            >(`${site_url}process.php`, form_data);
+            >(`${site_url}process.php`, form_data, { timeout: 45000 });
 
-            console.log("✅ Enhanced submission successful");
+            console.log("ERP sale response received");
             console.log("📄 SALES RESPONSE", response.data);
 
             if (typeof response.data === "string") {
-                // SEND STRING TO SENTRY
-                return null;
+                throw new Error(saleErrorMessage(response.data));
             }
 
             return response.data;
         } else {
-            // Offline mode - same structure as original but with enhanced data
-            console.log("📱 Offline: Saving enhanced data to IndexedDB");
-
-            return {
-                offline: true,
-                uid,
-                customer: customer,
-                uname: username,
-                id: user_id,
-                pin: pin,
-                inv_date: new Date().toISOString(),
-                pos_payments: JSON.stringify(payment),
-                pos_items: JSON.stringify(items), // 🎯 Enhanced items with final prices
-                total: total.toString(), // 🎯 Final discounted total
-                synced: false,
-                synced_at: "",
-                // 🎯 ADD ENHANCED DATA FOR OFFLINE STORAGE
-                discount_summary: JSON.stringify(submissionData.totals),
-                original_cart: JSON.stringify(currentCart) // Preserve original data
-            };
+            throw new Error("You are offline. The sale has not been submitted. Reconnect before completing it.");
         }
     } catch (e) {
         console.error("❌ Enhanced submission error:", e);
 
         if (axios.isAxiosError(e)) {
-            console.error("🌐 Network error, saving offline with enhanced data");
-            return {
-                offline: true,
-                uid,
-                customer: customer,
-                uname: username,
-                id: user_id,
-                pin: pin,
-                inv_date: new Date().toISOString(),
-                pos_payments: JSON.stringify(payment),
-                pos_items: JSON.stringify(items), // 🎯 Enhanced items with final prices
-                total: total.toString(), // 🎯 Final discounted total
-                synced: false,
-                synced_at: "",
-                // 🎯 ADD ENHANCED DATA FOR OFFLINE STORAGE
-                discount_summary: JSON.stringify(submissionData.totals),
-                original_cart: JSON.stringify(currentCart)
-            };
-        } else {
-            console.error("💥 Failed to submit enhanced direct sale data");
-            return null;
+            if (e.response) throw new Error(saleErrorMessage(e.response.data));
+            throw new Error("Could not confirm the sale with the ERP. Check your connection and Transactions before retrying.");
         }
+        throw e;
     }
 }
 

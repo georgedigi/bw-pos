@@ -465,18 +465,28 @@ const PaymentOptions = ({
             setCardDialogOpen(open);
           }}
         >
-          <DialogContent className="max-h-[90dvh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>Card</DialogTitle>
-              <DialogDescription>
-                Balance KES {Math.max(0, cardBalance).toLocaleString(undefined, { maximumFractionDigits: 2 })}. The customer taps their card on the card phone.
+          <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-2xl gap-6 overflow-y-auto rounded-xl p-6 sm:p-8 [&>button]:flex [&>button]:h-10 [&>button]:w-10 [&>button]:items-center [&>button]:justify-center [&>button>svg]:h-5 [&>button>svg]:w-5">
+            <DialogHeader className="space-y-3 pr-10 text-left">
+              <DialogTitle className="text-2xl sm:text-3xl">Card payment</DialogTitle>
+              <DialogDescription className="text-base leading-relaxed">
+                Send the amount to the phone, then ask the customer to tap their card.
               </DialogDescription>
             </DialogHeader>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/40 px-5 py-4">
+              <span className="text-base text-muted-foreground">Balance due</span>
+              <span className="text-2xl font-semibold tabular-nums sm:text-3xl">
+                KES {Math.max(0, cardBalance).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+            </div>
             <CardPayment
               balance={Math.max(0, cardBalance)}
               customer_name={currentCustomer?.br_name ?? ""}
               sale_ref={currentCart?.cart_id ?? ""}
-              on_added={() => setAmount("")}
+              on_added={() => {
+                setAmount("");
+                const paid = tallyTotalAmountPaid(usePayStore.getState().paymentCarts);
+                if (paid >= enhancedTotal) setCardDialogOpen(false);
+              }}
             />
           </DialogContent>
         </Dialog>

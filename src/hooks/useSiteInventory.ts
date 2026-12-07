@@ -11,12 +11,12 @@ import {
     setMetadata,
 } from "~/utils/indexeddb";
 
-const fetchSiteInventoryData = async (): Promise<InventoryItem[]> => {
+const fetchSiteInventoryData = async (): Promise<(PriceList & Partial<InventoryItem>)[]> => {
     const { site_company, account, site_url } = useAuthStore.getState();
     const lastUpdate = await getMetadata("metadata");
     const now = new Date();
     const thirtyAgo = new Date(now.getTime() - 1000 * 60 * 30); // 30 minutes ago
-    let list: InventoryItem[] = [];
+    let list: (PriceList & Partial<InventoryItem>)[] = [];
 
     console.log("Last Update Timestamp:", lastUpdate);
     console.log("Current Time:", now);
@@ -51,7 +51,7 @@ const fetchSiteInventoryData = async (): Promise<InventoryItem[]> => {
 export const useSiteInventory = () => {
     const queryClient = useQueryClient();
 
-    const { data, error, isLoading } = useQuery<InventoryItem[], Error>({
+    const { data, error, isLoading } = useQuery<(PriceList & Partial<InventoryItem>)[], Error>({
         queryKey: ["siteInventory"],
         queryFn: fetchSiteInventoryData,
     });

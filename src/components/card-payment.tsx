@@ -1,15 +1,15 @@
 "use client";
 import React from "react";
-import { CheckCircle2, Clock, CreditCard, HelpCircle, Loader2, Pencil, RefreshCw, Smartphone, Unlink, XCircle } from "lucide-react";
+import { CheckCircle2, Clock, CreditCard, HelpCircle, Loader2, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import { useAuthStore } from "~/store/auth-store";
+import { useCardCtx } from "~/hooks/use-card-ctx";
+import Link from "next/link";
 import { usePayStore } from "~/store/pay-store";
 import { useCardStore } from "~/store/card-store";
 import {
   type CardError,
-  type CardCtx,
   type CardRequest,
   type CardTill,
   cancel_card_request,
@@ -25,7 +25,6 @@ import {
   parse_request,
   register_till,
   till_status,
-  unlink_phone,
 } from "~/lib/card-terminal";
 
 /**
@@ -55,19 +54,6 @@ const STATE_TEXT: Record<string, string> = {
 
 const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 
-/** Who and where for the card terminal calls: this user and store. */
-function useCardCtx(): CardCtx {
-  const site_url = useAuthStore((s) => s.site_url);
-  const prefix = useAuthStore((s) => s.site_company?.company_prefix);
-  const user_id = useAuthStore((s) => s.account?.id);
-  const username = useAuthStore((s) => s.account?.user_id);
-  const store = useAuthStore((s) => s.account?.default_store);
-  return React.useMemo(
-    () => ({ url: site_url ?? "", prefix: prefix ?? "", user_id: user_id ?? "", username: username ?? "", store: store ?? "" }),
-    [site_url, prefix, user_id, username, store],
-  );
-}
-
 export function CardPayment({
   balance,
   customer_name,
@@ -91,10 +77,7 @@ export function CardPayment({
 
   const [till, set_till] = React.useState<CardTill | null>(null);
   const [till_error, set_till_error] = React.useState<string | null>(null);
-  const [name_input, set_name_input] = React.useState(till_name || default_counter_name(ctx));
   const [registering, set_registering] = React.useState(false);
-  const [show_counter, set_show_counter] = React.useState(false);
-  const [unlinking, set_unlinking] = React.useState<string | null>(null);
 
   const [request, set_request] = React.useState<CardRequest | null>(null);
   const [leftovers, set_leftovers] = React.useState<CardRequest[]>([]);
@@ -154,7 +137,6 @@ export function CardPayment({
       set_till(t);
       set_till_name(t.till_name || name);
       set_till_error(null);
-      set_show_counter(false);
     } catch (e) {
       set_till_error((e as Error).message);
     } finally {
@@ -162,27 +144,14 @@ export function CardPayment({
     }
   };
 
-  // First use: set the counter up by itself. The form shows only if that fails.
+  // First use: set the counter up by itself. Settings handles manual setup if it fails.
   const auto_tried = React.useRef(false);
   React.useEffect(() => {
     if (till_name || auto_tried.current) return;
     auto_tried.current = true;
-    void register(name_input);
+    void register(default_counter_name(ctx));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per mount
   }, [till_name]);
-
-  const unlink = async (phone_device_id: string, phone_name: string) => {
-    if (!window.confirm(`Stop ${phone_name} taking card payments for this counter?`)) return;
-    set_unlinking(phone_device_id);
-    try {
-      set_till(await unlink_phone(ctx, phone_device_id));
-      toast.success(`${phone_name} unlinked`);
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      set_unlinking(null);
-    }
-  };
 
   // ─── Resume after a reload: open requests and approved-but-unused ones ─────
   const mounted = React.useRef(true);
@@ -386,12 +355,7 @@ export function CardPayment({
           This is only a name for the card phone to show. The money goes to the card account set in the ERP. Then open{" "}
           <b>Card Terminal</b> on the phone and pick this counter.
         </p>
-        <div className="flex gap-2">
-          <Input value={name_input} maxLength={60} onChange={(e) => set_name_input(e.target.value)} placeholder="Counter name, e.g. Counter 1" />
-          <Button disabled={registering} onClick={() => void register(name_input)}>
-            {registering ? <Loader2 className="h-4 w-4 animate-spin" /> : "Set up"}
-          </Button>
-        </div>
+        <Button asChild variant="secondary"><Link href="/account#card-payments">Open card settings</Link></Button>
         {till_error && <p className="text-sm text-red-600">{till_error}</p>}
       </div>
     );
@@ -409,17 +373,16 @@ export function CardPayment({
   const visible_leftovers = leftovers.filter((r) => !used_requests.has(r.request_id));
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-5">
       {/* Counter and phone status */}
       <div
-        className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-sm ${
+        className={`flex items-start gap-3 rounded-xl border p-4 text-base leading-relaxed ${
           phone_ok ? "border-green-200 bg-green-50 text-green-900 dark:border-green-900 dark:bg-green-950 dark:text-green-100" : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
         }`}
       >
-        <span className={`mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full ${phone_ok ? "bg-green-600" : "bg-amber-500"}`} />
-        <span className="flex-1">
-          <strong>{till?.till_name || till_name}</strong>
-          {" · "}
+        <span className={`mt-2 inline-block h-2.5 w-2.5 shrink-0 rounded-full ${phone_ok ? "bg-green-600" : "bg-amber-500"}`} />
+        <span className="min-w-0 flex-1 break-words">
+          <strong className="mb-1 block">{till?.till_name || till_name}</strong>
           {till_error
             ? till_error
             : !till
@@ -432,64 +395,7 @@ export function CardPayment({
                     ? `${(online.length ? online : phones).map((p) => p.phone_name).join(", ")} ready`
                     : `${phones.map((p) => p.phone_name).join(", ")} offline: open Card Terminal on the phone`}
         </span>
-        <button
-          type="button"
-          className="shrink-0 text-xs underline opacity-80 hover:opacity-100"
-          onClick={() => {
-            set_name_input(till?.till_name || till_name);
-            set_show_counter((v) => !v);
-          }}
-        >
-          {show_counter ? "Close" : "Counter"}
-        </button>
       </div>
-
-      {show_counter && (
-        <div className="space-y-3 rounded-lg border p-3 text-sm">
-          <div className="space-y-1">
-            <p className="font-medium">This counter&apos;s name</p>
-            <div className="flex gap-2">
-              <Input value={name_input} maxLength={60} onChange={(e) => set_name_input(e.target.value)} />
-              <Button variant="secondary" disabled={registering} onClick={() => void register(name_input)}>
-                {registering ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}
-                <span className="ml-1">Rename</span>
-              </Button>
-            </div>
-          </div>
-          <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <p className="font-medium">Linked card phones</p>
-              <button type="button" className="flex items-center gap-1 text-xs underline" onClick={() => void refresh_till()}>
-                <RefreshCw className="h-3 w-3" /> Check again
-              </button>
-            </div>
-            {phones.length === 0 ? (
-              <p className="text-muted-foreground">None yet. On the phone: Card Terminal → pick this counter.</p>
-            ) : (
-              phones.map((p) => (
-                <div key={p.phone_device_id} className="flex items-center gap-2">
-                  <Smartphone className="h-4 w-4 text-muted-foreground" />
-                  <span className="flex-1">
-                    {p.phone_name}
-                    {p.user_name ? ` · ${p.user_name}` : ""} ·{" "}
-                    {p.online ? "ready" : p.last_seen_at ? `last seen ${new Date(p.last_seen_at).toLocaleString()}` : "offline"}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={unlinking !== null || following}
-                    title={following ? "Wait for the card payment to finish" : undefined}
-                    onClick={() => void unlink(p.phone_device_id, p.phone_name)}
-                  >
-                    {unlinking === p.phone_device_id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Unlink className="h-4 w-4" />}
-                    <span className="ml-1">Unlink</span>
-                  </Button>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
 
       {/* Card payments already on this sale */}
       {card_legs.length > 0 && (
@@ -552,13 +458,15 @@ export function CardPayment({
           {unchecked && <p className="text-xs text-amber-700">{request?.status_reason}</p>}
           {cents(balance) > 0 ? (
             <>
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">KES</span>
+              <div className="space-y-4">
+                <label className="block space-y-2">
+                  <span className="text-base font-medium">Amount to charge</span>
+                  <div className="relative">
+                  <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-base font-medium text-muted-foreground">KES</span>
                   <Input
                     type="number"
                     inputMode="decimal"
-                    className="pl-12 text-right tabular-nums"
+                    className="h-16 rounded-lg pl-16 pr-4 text-right text-3xl font-semibold tabular-nums"
                     value={amount}
                     onChange={(e) => {
                       set_touched(true);
@@ -566,13 +474,14 @@ export function CardPayment({
                     }}
                     onKeyDown={(e) => e.key === "Enter" && void send()}
                   />
-                </div>
-                <Button disabled={sending || phones.length === 0} onClick={() => void send()}>
-                  {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <CreditCard className="h-4 w-4" />}
-                  <span className="ml-1">{request && !approved ? "Try again" : "Send to card phone"}</span>
+                  </div>
+                </label>
+                <Button className="h-14 w-full gap-3 rounded-lg text-base font-semibold" disabled={sending || phones.length === 0} onClick={() => void send()}>
+                  {sending ? <Loader2 className="h-5 w-5 animate-spin" /> : <CreditCard className="h-5 w-5" />}
+                  <span>{sending ? "Sending…" : request && !approved ? "Try again" : "Send to card phone"}</span>
                 </Button>
               </div>
-              <p className="text-xs text-muted-foreground">The amount pops up on the card phone. The customer taps their card there.</p>
+              <p className="text-sm leading-relaxed text-muted-foreground">Keep Card Terminal open on the phone to receive the payment.</p>
             </>
           ) : (
             <p className="text-sm text-muted-foreground">Nothing left to pay on this sale.</p>
