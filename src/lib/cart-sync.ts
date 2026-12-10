@@ -112,3 +112,28 @@ export const fetchOpenCart = async (): Promise<Cart | null> => {
     return null;
   }
 };
+
+// What the server says became of a cart this browser still holds. A cart paid
+// or cleared from another browser under the same login stays in this one's
+// storage and would show again as unpaid, days later. null: unknown or offline.
+export const fetchCartStatus = async (
+  cart_id: string,
+): Promise<{ cart_status: string; ref: string } | null> => {
+  const a = auth();
+  if (!a) return null;
+  const form = new FormData();
+  form.append("tp", "cart_status");
+  form.append("cp", a.cp);
+  form.append("id", a.id);
+  form.append("cart_id", cart_id);
+  try {
+    const res = await axios.postForm<{ status: string; cart_status?: string; ref?: string }>(a.url, form, {
+      timeout: 15000,
+    });
+    return res.data?.status === "SUCCESS" && res.data.cart_status
+      ? { cart_status: res.data.cart_status, ref: res.data.ref ?? "" }
+      : null;
+  } catch {
+    return null;
+  }
+};
