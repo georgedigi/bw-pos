@@ -70,7 +70,7 @@ import { sync_invoice } from "~/lib/actions/pay.actions";
 import { Skeleton } from "./ui/skeleton";
 import CartCounter from "./CartCounter";
 import HoldCartDialog from "~/hawk-tuah/components/HoldCartDialog";
-import { fetchOpenCart } from "~/lib/cart-sync";
+import { fetchCartStatus, fetchOpenCart } from "~/lib/cart-sync";
 
 const CartActions = () => {
   const {
@@ -235,6 +235,39 @@ const CartActions = () => {
       cancelled = true;
     };
   }, [account?.id]);
+
+  // A cart kept in this browser may have been paid or cleared from another
+  // browser under the same login: it would show here again as unpaid. Ask the
+  // server when the till opens, when the window comes back into view and once
+  // a minute, and drop a cart that is already closed.
+  const heldCartId = currentCart?.cart_id;
+  useEffect(() => {
+    if (!heldCartId || !account) return;
+    let cancelled = false;
+    const check = () => {
+      if (document.visibilityState !== "visible" || !navigator.onLine) return;
+      void fetchCartStatus(heldCartId).then((res) => {
+        if (cancelled || !res) return;
+        if (res.cart_status !== "paid" && res.cart_status !== "cleared") return;
+        if (useCartStore.getState().currentCart?.cart_id !== heldCartId) return;
+        clearCart();
+        toast.info(
+          res.cart_status === "paid"
+            ? `This cart was already paid${res.ref ? ` (${res.ref})` : ""}. It has been removed from this till.`
+            : "This cart was already cleared. It has been removed from this till.",
+          { duration: 15000 },
+        );
+      });
+    };
+    check();
+    const timer = window.setInterval(check, 60000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [heldCartId, account?.id]);
 
   useEffect(() => {
     if (unsyncedInvoices.length > 0 && navigator.onLine) {
