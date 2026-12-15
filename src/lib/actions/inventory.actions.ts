@@ -256,7 +256,9 @@ export type GradingTag = {
 // What the server knows about a code entered at the till. `labelled` is true
 // when the code is not a label itself but the stock ID of an item that sells by
 // its labels: a supervisor has to approve it (approve_plain_code).
-export type GradingCode = { tag: GradingTag | null; labelled: boolean };
+// closed: the stock ID of a labelled item does not sell at all at this
+// company's tills (no supervisor approval either); only the label does.
+export type GradingCode = { tag: GradingTag | null; labelled: boolean; closed: boolean };
 
 export async function lookup_grading_code(
   site_url: string,
@@ -274,9 +276,14 @@ export async function lookup_grading_code(
       status?: string;
       tag?: GradingTag | null;
       labelled?: number;
+      plain_sale?: string;
     }>(`${site_url}process.php`, form_data, { timeout: 20000 });
     if (response.data?.status !== "SUCCESS") return undefined;
-    return { tag: response.data.tag ?? null, labelled: response.data.labelled === 1 };
+    return {
+      tag: response.data.tag ?? null,
+      labelled: response.data.labelled === 1,
+      closed: response.data.labelled === 1 && response.data.plain_sale === "closed",
+    };
   } catch (e) {
     console.error("tp: gradingtaglookup failed", e);
     return undefined;
