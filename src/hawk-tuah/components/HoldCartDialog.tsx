@@ -14,7 +14,7 @@ import { Label } from '~/components/ui/label';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { toast } from 'sonner';
-import { submit_authorization_request } from '~/lib/actions/user.actions';
+import { submit_hold_authorization } from '~/lib/actions/user.actions';
 
 interface HoldReasonsResponse {
     status: 'SUCCESS' | 'FAILED';
@@ -31,7 +31,7 @@ interface HoldReason {
 interface HoldCartDialogProps {
     isOpen: boolean;
     onClose: () => void;
-    onConfirm: (selectedReasons: string[]) => Promise<void>;
+    onConfirm: (selectedReasons: string[], holdApproval?: string) => Promise<void>;
     siteUrl: string;
     companyPrefix: string;
     isLoading?: boolean;
@@ -50,6 +50,8 @@ const HoldCartDialog: React.FC<HoldCartDialogProps> = ({
     const [password, setPassword] = useState('');
     const [isAuthenticated, setIsAuthenticated] = useState(false);
     const [isAuthenticating, setIsAuthenticating] = useState(false);
+    // the server's signed record of who approved this hold
+    const [holdApproval, setHoldApproval] = useState('');
 
     // Reasons state
     const [holdReasons, setHoldReasons] = useState<HoldReason[]>([]);
@@ -80,15 +82,15 @@ const HoldCartDialog: React.FC<HoldCartDialogProps> = ({
         setError(null);
 
         try {
-            const auth = await submit_authorization_request(
+            const auth = await submit_hold_authorization(
                 siteUrl,
                 companyPrefix,
                 username,
                 password,
-                'hold_cart'
             );
 
-            if (auth) {
+            if (auth.ok) {
+                setHoldApproval(auth.approval);
                 setIsAuthenticated(true);
                 toast.success("Authorized");
 
@@ -152,7 +154,7 @@ const HoldCartDialog: React.FC<HoldCartDialogProps> = ({
         }
 
         try {
-            await onConfirm(selectedReasons);
+            await onConfirm(selectedReasons, holdApproval);
             // Close dialog after successful confirmation
             setTimeout(() => {
                 handleClose();
@@ -166,6 +168,7 @@ const HoldCartDialog: React.FC<HoldCartDialogProps> = ({
         setUsername('');
         setPassword('');
         setIsAuthenticated(false);
+        setHoldApproval('');
         setSelectedReasons([]);
         setError(null);
         onClose();

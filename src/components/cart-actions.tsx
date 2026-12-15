@@ -396,7 +396,7 @@ const CartActions = () => {
     }
   };
 
-  const handleHoldCartWithReasons = async (selectedReasons: string[]): Promise<void> => {
+  const handleHoldCartWithReasons = async (selectedReasons: string[], holdApproval?: string): Promise<void> => {
     if (isLoading) return;
 
     if (!currentCart) {
@@ -422,6 +422,7 @@ const CartActions = () => {
         currentCustomer.br_name,
         currentCart.cart_id,
         selectedReasons,
+        holdApproval,
       );
 
       const response = result as ServerResponse;
