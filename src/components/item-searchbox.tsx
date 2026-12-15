@@ -553,7 +553,8 @@ const ItemSearchBox = () => {
     if (tag.sold)
       return refuse(`${code} is already sold${tag.sold_receipt ? ` (receipt ${tag.sold_receipt})` : ""}`);
     if (inThisCart()) return refuse(`${code} is already in the cart`);
-    if (tag.reserved === 0) return refuse(`${code} is already scanned in another cart`);
+    if (tag.reserved === 0)
+      return refuse(`${code} is held by another sale, it is not sold. Try again in a few minutes`);
 
     const itemCode = tag.item_code;
     const item = inventory.find((entry) => entry.stock_id === itemCode);
