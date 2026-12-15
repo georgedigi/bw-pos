@@ -31,11 +31,19 @@ const invNo = generateRandomString(3);
 // A scanned per-piece label is reserved on the server for the cart it goes
 // into before it is added, so a new cart's id has to be known before the cart
 // exists. The id handed out here is the one the next new cart takes.
+// It is kept in the browser too: after a page reload the till must come back
+// with the same id, or the labels it reserved just before the reload are held
+// against it for 15 minutes ("already scanned in another cart" on its own scan).
+const PENDING_CART_KEY = "pendingCartId";
 let pendingCartId: string | null = null;
 export const cartIdForNextItem = (): string => {
   const cart = useCartStore.getState().currentCart;
   if (cart) return cart.cart_id;
-  if (!pendingCartId) pendingCartId = `cart_${invNo}${Date.now()}`;
+  if (!pendingCartId) pendingCartId = safeLocalStorage.getItem(PENDING_CART_KEY);
+  if (!pendingCartId) {
+    pendingCartId = `cart_${invNo}${Date.now()}`;
+    safeLocalStorage.setItem(PENDING_CART_KEY, pendingCartId);
+  }
   return pendingCartId;
 };
 
@@ -99,10 +107,11 @@ export const useCartStore = create<CartState>((set, get) => {
       const state = get();
       if (!state.currentCart) {
         const newCart: Cart = {
-          cart_id: pendingCartId ?? `cart_${invNo}${Date.now()}`,
+          cart_id: cartIdForNextItem(),
           items: [item],
         };
         pendingCartId = null;
+        safeLocalStorage.removeItem(PENDING_CART_KEY);
         console.log("new cart", newCart);
 
         set({ currentCart: newCart });
