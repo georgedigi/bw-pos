@@ -532,7 +532,7 @@ const ItemSearchBox = () => {
     const url = auth.site_url!;
     const prefix = auth.site_company!.company_prefix;
     const cartId = cartIdForNextItem();
-    const found = await lookup_grading_code(url, prefix, code, cartId);
+    const found = await lookup_grading_code(url, prefix, code, cartId, auth.account?.id);
     const tag = found?.tag;
     if (!tag) return found?.closed ? "closed" : found?.labelled ? "approval" : false;
     const inThisCart = () =>

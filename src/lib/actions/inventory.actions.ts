@@ -265,12 +265,15 @@ export async function lookup_grading_code(
   company_prefix: string,
   code: string,
   cart?: string,
+  cashier_id?: string,
 ): Promise<GradingCode | undefined> {
   const form_data = new FormData();
   form_data.append("tp", "gradingtaglookup");
   form_data.append("cp", company_prefix);
   form_data.append("code", code);
   if (cart) form_data.append("cart", cart);
+  // stock ID sales can be closed per branch: the server reads it off the cashier
+  if (cashier_id) form_data.append("id", cashier_id);
   try {
     const response = await axios.postForm<{
       status?: string;
