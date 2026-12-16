@@ -283,9 +283,10 @@ export async function lookup_grading_code(
   }
 }
 
-// A supervisor (a user with the edit cart right) approves selling one piece of
-// a labelled item by its stock ID. Returns the approval to send with that cart
-// line at checkout, or null when the user name or password was not accepted.
+// A supervisor (the branch's team leader or assistant, or a user with the edit
+// cart right) approves selling `qty` pieces of a labelled item by its stock ID.
+// Returns the approval to send with that cart line at checkout, or null when
+// the user name or password was not accepted.
 export async function approve_plain_code(
   site_url: string,
   company_prefix: string,
@@ -294,9 +295,11 @@ export async function approve_plain_code(
   password: string,
   cart: string,
   code: string,
+  qty: number,
 ): Promise<string | null> {
   const form_data = new FormData();
   form_data.append("tp", "gradingplainapprove");
+  form_data.append("qty", String(qty));
   form_data.append("cp", company_prefix);
   form_data.append("id", cashier_id);
   form_data.append("username", username);
