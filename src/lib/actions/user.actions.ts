@@ -430,6 +430,35 @@ export async function fetch_held_transactions_report(
   }
 }
 
+// Sign-in of the person approving a hold. The server's reply carries a signed
+// approval that goes back with the hold, so the hold is recorded against them.
+export async function submit_hold_authorization(
+  site_url: string,
+  company_prefix: string,
+  username: string,
+  password: string,
+): Promise<{ ok: boolean; approval: string }> {
+  const form_data = new FormData();
+  form_data.append("tp", "action_authorize");
+  form_data.append("cp", company_prefix);
+  form_data.append("username", username);
+  form_data.append("password", password);
+  form_data.append("action", "hold_cart");
+  try {
+    const response = await axios.postForm<{ status?: string; hold_approval?: string }>(
+      `${site_url}process.php`,
+      form_data,
+    );
+    return {
+      ok: response.data?.status === "Success",
+      approval: response.data?.hold_approval ?? "",
+    };
+  } catch (e) {
+    console.error("Failed to authorize the hold", e);
+    throw e;
+  }
+}
+
 export async function submit_authorization_request(
   site_url: string,
   company_prefix: string,
@@ -550,6 +579,7 @@ export async function submit_hold_direct_sale_request(
   customer_name: string,
   identifier: string,
   selectedReasons?: string[],
+  holdApproval?: string,
 ) {
   console.log("Submitting payment details for direct sale");
 
@@ -612,6 +642,7 @@ export async function submit_hold_direct_sale_request(
   form_data.append("cust_name", customer_name);
   form_data.append("unique_identifier", identifier);
   form_data.append("reason", selectedReasons ? JSON.stringify(selectedReasons) : '');
+  if (holdApproval) form_data.append("hold_approval", holdApproval);
 
   try {
     const response = await axios.postForm<SalesReceiptInformation>(
