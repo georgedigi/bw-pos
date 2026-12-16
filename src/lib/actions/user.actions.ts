@@ -467,6 +467,44 @@ export async function submit_authorization_request(
   }
 }
 
+// Take one line off a held cart. A second person signs in with their own user
+// name and password; the server checks they have the hold cart right, finds the
+// line by its place and code, and refuses a cart that is no longer on hold.
+export async function remove_held_cart_item(
+  site_url: string,
+  company_prefix: string,
+  cashier_id: string,
+  posid: string,
+  row: string,
+  line: number,
+  code: string,
+  username: string,
+  password: string,
+): Promise<{ ok: boolean; message: string }> {
+  const form = new FormData();
+  form.append("tp", "held_cart_remove_item");
+  form.append("cp", company_prefix);
+  form.append("id", cashier_id);
+  form.append("posid", posid);
+  form.append("row", row);
+  form.append("line", String(line));
+  form.append("code", code);
+  form.append("username", username);
+  form.append("password", password);
+  try {
+    const response = await axios.postForm<{ status?: string; message?: string }>(
+      `${site_url}process.php`,
+      form,
+      { timeout: 20000 },
+    );
+    if (response.data?.status === "Success") return { ok: true, message: "Removed" };
+    return { ok: false, message: response.data?.message ?? "The item was not removed" };
+  } catch (e) {
+    console.error("tp: held_cart_remove_item failed", e);
+    return { ok: false, message: "Could not reach the server. The item was not removed" };
+  }
+}
+
 export async function submit_clear_cart_request(
   site_url: string,
   company_prefix: string,

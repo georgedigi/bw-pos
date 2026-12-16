@@ -222,12 +222,19 @@ const TransactionsPage = () => {
               <div className="mt-8 grid gap-4 md:grid-cols-2 md:gap-8 lg:grid-cols-3">
                 {filteredTransactions
                   .filter((x) => x.status === "0")
-                  .map((x) => (
+                  .map((x, _i, held) => (
                     <TransactionCard
                       key={x.id}
                       data={x}
                       status="Held"
                       onRefresh={refetchHeld}
+                      isLatest={
+                        !held.some(
+                          (y) =>
+                            y.unique_identifier === x.unique_identifier &&
+                            Number(y.id) > Number(x.id),
+                        )
+                      }
                     />
                   ))}
               </div>

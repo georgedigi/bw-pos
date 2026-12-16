@@ -29,7 +29,7 @@ import {
 } from "../ui/table";
 import { cn, transformArrayToCart } from "~/lib/utils";
 import { useCartStore } from "~/store/cart-store";
-import { getCart } from "~/utils/indexeddb";
+import { getCart, setCart } from "~/utils/indexeddb";
 import { toast } from "sonner";
 import { useRouter, useSearchParams } from "next/navigation";
 import { pdf } from "@react-pdf/renderer";
@@ -46,6 +46,7 @@ import {
   DialogTrigger,
 } from "../ui/dialog";
 import {
+  remove_held_cart_item,
   submit_authorization_request,
   submit_clear_cart_request,
 } from "~/lib/actions/user.actions";
@@ -106,9 +107,13 @@ interface TransactionCardProps {
   data: TransactionReportItem;
   status?: "Completed" | "Held";
   onRefresh: () => void;
+  // A cart held, reopened and held again has a card for each hold. Only the
+  // newest one is the cart as it stands: items are removed there, and only it
+  // decides which lines come back on reopen. Older cards open as before.
+  isLatest?: boolean;
   // onPrint: (data: TransactionReportItem) => void;
 }
-const TransactionCard = ({ data, status, onRefresh }: TransactionCardProps) => {
+const TransactionCard = ({ data, status, onRefresh, isLatest = true }: TransactionCardProps) => {
   const { currentCart } = useCartStore();
   const { site_url, site_company, receipt_info, account } = useAuthStore();
   const router = useRouter();
@@ -119,6 +124,11 @@ const TransactionCard = ({ data, status, onRefresh }: TransactionCardProps) => {
     useState<boolean>(false);
   const [authorized, setAuthorized] = useState<boolean>(false);
   const [selectedItems, setSelectedItems] = useState<string[]>([]);
+  // one line of a held cart being removed: a second person signs in for it
+  const [removeLine, setRemoveLine] = useState<{ index: number; code: string; name: string } | null>(null);
+  const [removeUser, setRemoveUser] = useState<string>("");
+  const [removePass, setRemovePass] = useState<string>("");
+  const [removeBusy, setRemoveBusy] = useState<boolean>(false);
 
   const toggleItemSelection = (itemId: string) => {
     if (selectedItems.includes(itemId)) {
@@ -253,7 +263,22 @@ const TransactionCard = ({ data, status, onRefresh }: TransactionCardProps) => {
         toast.success("New Cart created and set.");
         router.push("/");
       } else {
-        // Held cart is found, so set it as currentCart and save to localStorage
+        // Held cart is found, so set it as currentCart and save to localStorage.
+        // Lines taken off the held cart since (on this till or another) stay off:
+        // only the lines the server still has are reopened.
+        const left = new Map<string, number>();
+        for (const x of items) {
+          const k = String(x.item_option_id).toUpperCase();
+          left.set(k, (left.get(k) ?? 0) + 1);
+        }
+        if (isLatest && items.length > 0) loadCart.items = loadCart.items.filter((x) => {
+          const k = String(x.item.stock_id).toUpperCase();
+          const n = left.get(k) ?? 0;
+          if (n < 1) return false;
+          left.set(k, n - 1);
+          return true;
+        });
+        await setCart(loadCart);
         useCartStore.setState({ currentCart: loadCart });
         localStorage.setItem("currentCart", JSON.stringify(loadCart));
 
@@ -415,6 +440,47 @@ const TransactionCard = ({ data, status, onRefresh }: TransactionCardProps) => {
     }
   };
 
+  const handleRemoveItem = async () => {
+    if (!removeLine || removeBusy) return;
+    if (!removeUser.trim() || !removePass) {
+      toast.error("Enter the authoriser's user name and password");
+      return;
+    }
+    setRemoveBusy(true);
+    const result = await remove_held_cart_item(
+      site_url!, site_company!.company_prefix, account?.id ?? "",
+      data.unique_identifier, String(data.id), removeLine.index, removeLine.code, removeUser.trim(), removePass,
+    );
+    setRemoveBusy(false);
+    setRemovePass("");
+    if (!result.ok) {
+      toast.error(result.message);
+      return;
+    }
+    // this till's own copy of the cart loses the same line
+    try {
+      const local = await getCart(`${data.unique_identifier}`);
+      if (local) {
+        const same = (x?: DirectSales) =>
+          !!x && String(x.item.stock_id).toUpperCase() === removeLine.code.toUpperCase();
+        // the line that was clicked when the copy is in the same order, else the first with that code
+        const at = same(local.items[removeLine.index])
+          ? removeLine.index
+          : local.items.findIndex((x) => same(x));
+        if (at >= 0) {
+          local.items.splice(at, 1);
+          await setCart(local);
+        }
+      }
+    } catch (error) {
+      console.error("Could not update the local copy of the held cart", error);
+    }
+    toast.success(`${removeLine.name} removed from the held cart`);
+    setRemoveLine(null);
+    setRemoveUser("");
+    onRefresh();
+  };
+
   const roles = localStorage.getItem("roles");
 
   return (
@@ -494,8 +560,8 @@ const TransactionCard = ({ data, status, onRefresh }: TransactionCardProps) => {
             </TableHeader>
             <TableBody>
               {items.length > 0 &&
-                items.map((x) => (
-                  <TableRow key={x.item_option_id}>
+                items.map((x, index) => (
+                  <TableRow key={`${x.item_option_id}-${index}`}>
                     {/* {data.status === "0" && (
                       <TableCell className="w-[20px] text-xs">
                         <Checkbox
@@ -536,6 +602,19 @@ const TransactionCard = ({ data, status, onRefresh }: TransactionCardProps) => {
                     >
                       KES {x.price}
                     </TableCell>
+                    {data.status === "0" && isLatest && items.length > 1 && (
+                      <TableCell className="w-[28px] p-0 text-right">
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-6 w-6 text-red-600"
+                          title="Remove this item from the held cart"
+                          onClick={() => setRemoveLine({ index, code: x.item_option_id, name: x.item_option })}
+                        >
+                          <TrashIcon className="h-3.5 w-3.5" />
+                        </Button>
+                      </TableCell>
+                    )}
                   </TableRow>
                 ))}
             </TableBody>
@@ -547,6 +626,48 @@ const TransactionCard = ({ data, status, onRefresh }: TransactionCardProps) => {
             KES {data.ptotal}
           </p>
         </div>
+        <Dialog
+          open={removeLine !== null}
+          onOpenChange={(open) => { if (!open && !removeBusy) { setRemoveLine(null); setRemovePass(""); } }}
+        >
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Remove item from held cart</DialogTitle>
+              <DialogDescription>
+                {removeLine?.name} ({removeLine?.code}) will be taken off this held cart. A user with the
+                hold cart right must sign in to approve it.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-3">
+              <div className="grid w-full max-w-sm items-center gap-1.5">
+                <Label htmlFor="remove-item-username">Username</Label>
+                <Input
+                  type="text"
+                  id="remove-item-username"
+                  placeholder={"Authorization Username"}
+                  value={removeUser}
+                  onChange={(e) => setRemoveUser(e.target.value)}
+                />
+              </div>
+              <div className="grid w-full max-w-sm items-center gap-1.5">
+                <Label htmlFor="remove-item-pass">Password</Label>
+                <Input
+                  type="password"
+                  id="remove-item-pass"
+                  placeholder={"Authorization Password"}
+                  value={removePass}
+                  onChange={(e) => setRemovePass(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void handleRemoveItem(); } }}
+                />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="destructive" disabled={removeBusy} onClick={() => void handleRemoveItem()}>
+                {removeBusy ? "Removing..." : "Remove item"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         <Dialog
           open={authorizationDialogOpen}
           onOpenChange={setAuthorizationDialogOpen}
