@@ -256,27 +256,37 @@ export type GradingTag = {
 // What the server knows about a code entered at the till. `labelled` is true
 // when the code is not a label itself but the stock ID of an item that sells by
 // its labels: a supervisor has to approve it (approve_plain_code).
-export type GradingCode = { tag: GradingTag | null; labelled: boolean };
+// closed: the stock ID of a labelled item does not sell at all at this
+// company's tills (no supervisor approval either); only the label does.
+export type GradingCode = { tag: GradingTag | null; labelled: boolean; closed: boolean };
 
 export async function lookup_grading_code(
   site_url: string,
   company_prefix: string,
   code: string,
   cart?: string,
+  cashier_id?: string,
 ): Promise<GradingCode | undefined> {
   const form_data = new FormData();
   form_data.append("tp", "gradingtaglookup");
   form_data.append("cp", company_prefix);
   form_data.append("code", code);
   if (cart) form_data.append("cart", cart);
+  // stock ID sales can be closed per branch: the server reads it off the cashier
+  if (cashier_id) form_data.append("id", cashier_id);
   try {
     const response = await axios.postForm<{
       status?: string;
       tag?: GradingTag | null;
       labelled?: number;
+      plain_sale?: string;
     }>(`${site_url}process.php`, form_data, { timeout: 20000 });
     if (response.data?.status !== "SUCCESS") return undefined;
-    return { tag: response.data.tag ?? null, labelled: response.data.labelled === 1 };
+    return {
+      tag: response.data.tag ?? null,
+      labelled: response.data.labelled === 1,
+      closed: response.data.labelled === 1 && response.data.plain_sale === "closed",
+    };
   } catch (e) {
     console.error("tp: gradingtaglookup failed", e);
     return undefined;

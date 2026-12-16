@@ -522,18 +522,19 @@ const ItemSearchBox = () => {
   // until it is taken off this one or the reservation lapses (15 minutes).
   // Returns false when the code is not a label, or the server could not be
   // asked, so the scan carries on as a stock item; "approval" when it is the
-  // stock ID of an item that sells by its labels, which a supervisor must approve.
+  // stock ID of an item that sells by its labels, which a supervisor must approve;
+  // "closed" when the company has closed stock ID sales and only the label sells.
   const addLabel = async (
     code: string,
     revision: number,
     auth: ReturnType<typeof useAuthStore.getState>,
-  ): Promise<boolean | "approval"> => {
+  ): Promise<boolean | "approval" | "closed"> => {
     const url = auth.site_url!;
     const prefix = auth.site_company!.company_prefix;
     const cartId = cartIdForNextItem();
-    const found = await lookup_grading_code(url, prefix, code, cartId);
+    const found = await lookup_grading_code(url, prefix, code, cartId, auth.account?.id);
     const tag = found?.tag;
-    if (!tag) return found?.labelled ? "approval" : false;
+    if (!tag) return found?.closed ? "closed" : found?.labelled ? "approval" : false;
     const inThisCart = () =>
       useCartStore.getState().currentCart?.items.some((x) => x.item.stock_id === code) ?? false;
     // a reservation this scan took but did not use goes back
@@ -639,6 +640,11 @@ const ItemSearchBox = () => {
         // of a labelled item (some do not end in a number) needs a supervisor.
         const asLabel = await addLabel(code, revision, auth);
         if (asLabel === true) return;
+        if (asLabel === "closed") {
+          if (revision !== scanRevision.current) return;
+          toast.error(`${code} sells by its tag only. Scan the tag on the piece`);
+          return;
+        }
         let tagApproval = "";
         if (asLabel === "approval") {
           if (revision !== scanRevision.current) return;
