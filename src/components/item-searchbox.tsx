@@ -548,6 +548,8 @@ const ItemSearchBox = () => {
       if (tag.void_reason === "returned")
         return refuse(`${code} was returned to HQ at the end of its cycle`);
       if (tag.void_reason === "baled") return refuse(`${code} was cleared to bales`);
+      if (tag.void_reason === "replaced")
+        return refuse(`${code} was replaced by a new tag at head office and no longer sells. The piece needs its new tag`);
       return refuse(`${code} was cancelled when its grading order changed; print its label again`);
     }
     if (tag.sold)
